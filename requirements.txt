@@ -1,0 +1,7 @@
+# 인재관 9to10 실행 환경
+streamlit>=1.43
+pandas>=2.2
+openpyxl>=3.1
+supabase>=2.15
+
+# 화면 캡처 도구(tools/shoot_app.py)에는 playwright·pillow 가 더 필요합니다(앱 실행에는 불필요).

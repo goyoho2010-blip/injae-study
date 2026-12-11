@@ -1,0 +1,15 @@
+data/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.streamlit/secrets.toml
+.demo-data/
+.capture-data-*/
+.venv/
+venv/
+*.db
+*.sqlite
+*.sqlite3
+.env
+.DS_Store
