@@ -116,7 +116,8 @@
 - **수정**: 범위가 비어 있으면 **그쪽 조건을 아예 걸지 않습니다**(`_range_edges`·`_filter_range`·`_sql_range`).
   한쪽만 준 경우(예: `start`만)는 그쪽만 겁니다. SQLite도 같은 방식으로 바뀌어 두 저장소 동작이 같습니다.
 - **함께 고친 것**: 같은 이유로 터질 수 있던 빈 날짜 쓰기 — `paused_until`(교재 병 추가·보류 해제)이
-  `""` 대신 `null`로 들어갑니다(`completed_at`과 같은 처리). 점검 결과 그 밖의 `date`·`timestamptz`·`boolean` 열에
+  `""` 대신 `null`로 들어갑니다(`completed_at`과 같은 처리). 날짜가 안 넘어온 `delete_last_bottle_log`는
+  아무것도 지우지 않습니다(다른 날 기록을 지우는 사고 방지). 점검 결과 그 밖의 `date`·`timestamptz`·`boolean` 열에
   더미 값이나 빈 글자를 넣는 곳은 없었습니다.
 - **시험**: 가짜 수파베이스 클라이언트가 이제 `date` 열에 실제 PostgreSQL처럼 이상한 날짜를 거절합니다.
   범위 없이 부를 때 `.gte`/`.lte`가 붙지 않는지, 범위를 주면 그 날짜가 그대로 가는지, 빈 날짜가 `null`로
