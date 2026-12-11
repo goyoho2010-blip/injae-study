@@ -329,6 +329,8 @@ def test_range_ignores_unparseable_date(sb_store, client):
     client.calls.clear()
     assert sb_store.list_bottle_logs("s1", "", "")[0]["id"] == "l1"
     assert _date_filters(client, "study_bottle_logs") == []
+    assert sb_store.delete_last_bottle_log("s1", "b1", "") is None, \
+        "날짜가 비면 다른 날 기록을 지우지 않고 아무 것도 하지 않는다"
 
 
 # ── date 열에는 빈 글자 대신 null ─────────────────────────────────────────────

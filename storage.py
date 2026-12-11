@@ -786,6 +786,8 @@ class Store:
     def delete_last_bottle_log(self, student_id: Any, bottle_id: Any, day: Any) -> str | None:
         """'방금 차감 취소' — 그 날 그 교재의 마지막 한 줄만 지운다."""
         sid, bid, iso = str(student_id or ""), str(bottle_id or ""), ps.date_key(day)
+        if not sid or not bid or not iso:
+            return None        # 날짜가 없으면 '그 날의 마지막 한 줄'을 고를 수 없다(다른 날 기록을 지우지 않게)
         rows = [r for r in self.list_bottle_logs(sid, iso, iso) if r.get("bottle_id") == bid]
         if not rows:
             return None
