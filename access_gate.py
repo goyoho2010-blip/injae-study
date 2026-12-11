@@ -126,7 +126,7 @@ def render_admin_password_gate(expected_password: Any) -> None:
     import streamlit as st
 
     st.markdown("<div class='login-hero'><h2>9 to 10 · 원장님 화면</h2>"
-                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v2.2</div></div>", unsafe_allow_html=True)
+                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v2.2.1</div></div>", unsafe_allow_html=True)
     if not normalize_password(expected_password):
         mark_admin_authenticated()
         st.rerun()

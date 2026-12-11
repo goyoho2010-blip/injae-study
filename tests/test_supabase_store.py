@@ -22,6 +22,30 @@ class FakeResponse:
         self.count = len(data)
 
 
+class FakeAPIError(Exception):
+    """실서버 postgrest.APIError(400) 흉내 — 날짜 열에 이상한 값이 가면 터진다."""
+
+
+# 수파베이스 스키마에서 date 형인 열 — PostgreSQL이 아니면 'date/time field value out of range'로 거절한다.
+DATE_COLUMNS = {"date", "week_start", "paused_until", "completed_at"}
+
+
+def _is_date(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
+
+
+def _check_date(column: str, value) -> None:
+    if column in DATE_COLUMNS and value is not None and not _is_date(value):
+        raise FakeAPIError(
+            f"date/time field value out of range: \"{value}\" (컬럼 {column})")
+
+
 class FakeQuery:
     def __init__(self, client: "FakeClient", table: str):
         self.client = client
@@ -44,10 +68,12 @@ class FakeQuery:
         return self
 
     def gte(self, column: str, value):
+        _check_date(column, value)
         self.filters.append(("gte", column, value))
         return self
 
     def lte(self, column: str, value):
+        _check_date(column, value)
         self.filters.append(("lte", column, value))
         return self
 
@@ -64,15 +90,24 @@ class FakeQuery:
 
     def update(self, payload):
         self.op, self.payload = "update", dict(payload)
+        self._check_payload()
         return self
 
     def upsert(self, payload, on_conflict=None):
         self.op, self.payload = "upsert", dict(payload)
+        self._check_payload()
         return self
 
     def insert(self, payload):
         self.op, self.payload = "insert", dict(payload)
+        self._check_payload()
         return self
+
+    def _check_payload(self) -> None:
+        """쓰기 값이 date 열에 맞는지 — 빈 글자('')나 더미 날짜를 실제 키와 같이 잡아낸다."""
+        for column, value in (self.payload or {}).items():
+            _check_date(column, value)
+
 
     # ── 실행 ──
     def _match(self, row: dict) -> bool:
@@ -157,9 +192,11 @@ def sb_store(client):
     client.seed("study_students", [dict(STUDENT), dict(OTHER)])
     client.seed("study_bottles", [
         {"id": "b1", "student_id": "s1", "subject": "math", "textbook": "마플", "unit": "문항",
-         "total": 600, "created_at": "2026-12-01"},
+         "total": 600, "created_at": "2026-12-01", "archived": False,
+         "paused_until": None, "completed_at": None},
         {"id": "b2", "student_id": "s2", "subject": "english", "textbook": "EBS", "unit": "지문",
-         "total": 60, "created_at": "2026-12-01"},
+         "total": 60, "created_at": "2026-12-01", "archived": False,
+         "paused_until": None, "completed_at": None},
     ])
     client.seed("study_bottle_logs", [
         {"id": "l1", "student_id": "s1", "bottle_id": "b1", "date": "2026-12-09", "amount": 40},
@@ -232,3 +269,92 @@ def test_delete_student_clears_child_tables_before_students(sb_store, client):
 def test_delete_missing_student_in_supabase_mode(sb_store):
     with pytest.raises(ValueError):
         sb_store.delete_student("없는-id")
+
+
+# ── 2026-12-12 긴급 수정: 날짜 범위를 안 주면 date 조건을 걸지 않는다 ──────────────
+# 실서버에서 `_overview` → `_student_data` → `list_bottles` → `list_bottle_logs`가 터졌다.
+# 원인은 start/end가 비었을 때 '0000-00-00'·'9999-99-99'를 .gte/.lte로 보낸 것.
+
+def _date_filters(client, table: str) -> list[tuple]:
+    return [f for op, name, filters in client.calls if name == table for f in filters
+            if f[1] == "date"]
+
+
+def test_list_bottle_logs_without_range_sends_no_date_bounds(sb_store, client):
+    client.calls.clear()
+    logs = sb_store.list_bottle_logs("s1")
+    assert [row["id"] for row in logs] == ["l1"], "범위를 안 주면 그 학생 기록 전부"
+    assert _date_filters(client, "study_bottle_logs") == [], \
+        "start/end가 비었으면 .gte/.lte('date', ...)를 걸지 않는다"
+
+
+def test_list_bottles_works_without_date_range(sb_store, client):
+    """실서버 트레이스백의 그 길 — list_bottles가 내부에서 list_bottle_logs를 부른다."""
+    client.calls.clear()
+    bottles = sb_store.list_bottles("s1")
+    assert len(bottles) == 1
+    assert bottles[0]["deducted"] == 40 and bottles[0]["remaining"] == 560
+    assert bottles[0]["last_deduct"] == "2026-12-09"
+    assert _date_filters(client, "study_bottle_logs") == []
+
+
+def test_list_sessions_without_range_sends_no_date_bounds(sb_store, client):
+    client.calls.clear()
+    sessions = sb_store.list_sessions("s1")
+    assert [row["id"] for row in sessions] == ["d1"]
+    assert _date_filters(client, "study_day_sessions") == []
+
+
+def test_list_bottle_logs_keeps_bounds_when_given(sb_store, client):
+    client.calls.clear()
+    assert sb_store.list_bottle_logs("s1", "2026-12-01", "2026-12-31")[0]["id"] == "l1"
+    assert [(f[0], f[2]) for f in _date_filters(client, "study_bottle_logs")] == \
+        [("gte", "2026-12-01"), ("lte", "2026-12-31")]
+
+
+def test_single_sided_range_only_adds_that_side(sb_store, client):
+    client.calls.clear()
+    assert sb_store.list_bottle_logs("s1", start="2026-12-01")[0]["id"] == "l1"
+    assert [(f[0], f[2]) for f in _date_filters(client, "study_bottle_logs")] == \
+        [("gte", "2026-12-01")]
+
+    client.calls.clear()
+    assert sb_store.list_sessions("s1", end="2026-12-31")[0]["id"] == "d1"
+    assert [(f[0], f[2]) for f in _date_filters(client, "study_day_sessions")] == \
+        [("lte", "2026-12-31")]
+
+
+def test_range_ignores_unparseable_date(sb_store, client):
+    """빈 달력 입력('')이 와도 더미 날짜를 만들지 않는다."""
+    client.calls.clear()
+    assert sb_store.list_bottle_logs("s1", "", "")[0]["id"] == "l1"
+    assert _date_filters(client, "study_bottle_logs") == []
+
+
+# ── date 열에는 빈 글자 대신 null ─────────────────────────────────────────────
+
+def test_add_bottle_sends_null_for_blank_dates(sb_store, client):
+    client.calls.clear()
+    bottle = sb_store.add_bottle("s1", "korean", "수능특강", "지문", 10)
+    assert bottle["paused_until"] == "" and bottle["completed_at"] == ""
+    inserted = next(row for row in client.tables["study_bottles"] if row["id"] == bottle["id"])
+    assert inserted["paused_until"] is None, "date 열에는 빈 글자가 아니라 null"
+    assert inserted["completed_at"] is None
+    assert inserted["archived"] is False
+
+
+def test_clear_pause_sends_null_not_blank(sb_store, client):
+    assert sb_store.pause_bottle("b1", "2026-12-13")["paused_until"] == "2026-12-13"
+    cleared = sb_store.clear_pause("b1")
+    assert cleared["paused_until"] == ""
+    row = next(row for row in client.tables["study_bottles"] if row["id"] == "b1")
+    assert row["paused_until"] is None
+
+
+def test_completion_date_written_as_iso_and_cleared_as_null(sb_store, client):
+    sb_store.add_bottle_log("s1", "b1", "2026-12-11", 560)   # 600 중 560+40 → 잔량 0
+    row = next(row for row in client.tables["study_bottles"] if row["id"] == "b1")
+    assert row["completed_at"] == "2026-12-11"
+    sb_store.update_bottle("b1", total=700)                    # 다시 채우면 트로피에서 내려간다
+    assert sb_store.get_bottle("b1")["completed_at"] == ""
+    assert next(r for r in client.tables["study_bottles"] if r["id"] == "b1")["completed_at"] is None

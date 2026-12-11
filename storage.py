@@ -77,6 +77,36 @@ def _int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _range_edges(start: Any, end: Any) -> tuple[str, str]:
+    """날짜 범위의 양 끝 — 비어 있으면 ""(조건을 걸지 않는다).
+
+    수파베이스 `date` 열에 '0000-00-00'·'9999-99-99' 같은 더미 값을 보내면 PostgreSQL이
+    `date/time field value out of range`로 거절한다. 그래서 비어 있는 쪽은 **조건 자체를 걸지 않고**,
+    아래 `_filter_range`가 있는 쪽만 gte/lte를 붙인다.
+    """
+    return ps.date_key(start), ps.date_key(end)
+
+
+def _filter_range(query, column: str, start_iso: str, end_iso: str):
+    """수파베이스 질의에 날짜 범위를 건다(값이 있는 쪽만)."""
+    if start_iso:
+        query = query.gte(column, start_iso)
+    if end_iso:
+        query = query.lte(column, end_iso)
+    return query
+
+
+def _sql_range(sql: str, params: list, column: str, start_iso: str, end_iso: str) -> tuple[str, list]:
+    """SQLite WHERE 절에 날짜 범위를 덧붙인다(값이 있는 쪽만)."""
+    if start_iso:
+        sql += f" AND {column}>=?"
+        params.append(start_iso)
+    if end_iso:
+        sql += f" AND {column}<=?"
+        params.append(end_iso)
+    return sql, params
+
+
 class Store:
     def __init__(self, url: str = "", key: str = "", data_dir: str = "data"):
         self.url = (url or "").strip()
@@ -553,6 +583,7 @@ class Store:
         if self.mode == "Supabase":
             payload = dict(row, archived=False)
             payload["completed_at"] = None      # date 열에는 빈 글자가 아니라 null
+            payload["paused_until"] = None      # date 열: 보류 없음은 빈 글자가 아니라 null
             self.sb.table(PREFIX + "bottles").insert(payload).execute()
         else:
             with sqlite3.connect(self.db) as conn:
@@ -637,6 +668,8 @@ class Store:
             payload["archived"] = bool(payload["archived"])
         if "completed_at" in payload:
             payload["completed_at"] = payload["completed_at"] or None   # date 열: 빈 값은 null
+        if "paused_until" in payload:
+            payload["paused_until"] = ps.date_key(payload["paused_until"]) or None   # date 열: 빈 값은 null
         if self.mode == "Supabase":
             self.sb.table(PREFIX + "bottles").update(payload).eq("id", bottle_id).execute()
             return
@@ -723,17 +756,18 @@ class Store:
         sid = str(student_id or "")
         if not sid:
             return []
-        start_iso = ps.date_key(start) or "0000-00-00"
-        end_iso = ps.date_key(end) or "9999-99-99"
+        # 범위를 안 주면(그 학생 기록 전부) 날짜 조건을 걸지 않는다 — 더미 날짜는 PostgreSQL이 거절한다.
+        start_iso, end_iso = _range_edges(start, end)
         if self.mode == "Supabase":
-            query = (self.sb.table(PREFIX + "bottle_logs").select("*").eq("student_id", sid)
-                     .gte("date", start_iso).lte("date", end_iso))
+            query = self.sb.table(PREFIX + "bottle_logs").select("*").eq("student_id", sid)
+            query = _filter_range(query, "date", start_iso, end_iso)
             if bottle_id:
                 query = query.eq("bottle_id", str(bottle_id))
             rows = query.order("date").order("created_at").execute().data or []
         else:
-            sql = ("SELECT * FROM study_bottle_logs WHERE student_id=? AND date>=? AND date<=?")
-            params: list[Any] = [sid, start_iso, end_iso]
+            sql = "SELECT * FROM study_bottle_logs WHERE student_id=?"
+            params: list[Any] = [sid]
+            sql, params = _sql_range(sql, params, "date", start_iso, end_iso)
             if bottle_id:
                 sql += " AND bottle_id=?"
                 params.append(str(bottle_id))
@@ -842,17 +876,19 @@ class Store:
         sid = str(student_id or "")
         if not sid:
             return []
-        start_iso = ps.date_key(start) or "0000-00-00"
-        end_iso = ps.date_key(end) or "9999-99-99"
+        # 범위를 안 주면 날짜 조건을 걸지 않는다(위 list_bottle_logs와 같은 이유).
+        start_iso, end_iso = _range_edges(start, end)
         if self.mode == "Supabase":
-            rows = (self.sb.table(PREFIX + "day_sessions").select("*").eq("student_id", sid)
-                    .gte("date", start_iso).lte("date", end_iso).order("date").execute().data or [])
+            query = self.sb.table(PREFIX + "day_sessions").select("*").eq("student_id", sid)
+            rows = (_filter_range(query, "date", start_iso, end_iso)
+                    .order("date").execute().data or [])
         else:
+            sql = "SELECT * FROM study_day_sessions WHERE student_id=?"
+            sql, params = _sql_range(sql, [sid], "date", start_iso, end_iso)
+            sql += " ORDER BY date"
             with sqlite3.connect(self.db) as conn:
                 conn.row_factory = sqlite3.Row
-                rows = [dict(r) for r in conn.execute(
-                    "SELECT * FROM study_day_sessions WHERE student_id=? AND date>=? AND date<=?"
-                    " ORDER BY date", (sid, start_iso, end_iso))]
+                rows = [dict(r) for r in conn.execute(sql, params)]
         return [self._session_out(r) for r in rows]
 
     # ── 설정(기준 시작/마감 시각) ────────────────────────────────────

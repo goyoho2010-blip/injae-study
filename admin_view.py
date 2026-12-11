@@ -94,7 +94,7 @@ def _student_data(store, student: dict, week: date, today: date) -> dict:
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
                         "학생이 입력한 정규 시간표·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v2.2</span>"),
+                        "<span style='color:#cbd5e1'>9 to 10 v2.2.1</span>"),
                 unsafe_allow_html=True)
     _show_flash()
     students = store.list_students(active_only=True)
