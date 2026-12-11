@@ -255,3 +255,73 @@ def test_admin_sees_lateness_and_warnings(monkeypatch, app_env):
     assert any(metric.label == "오늘 지각" for metric in at.metric)
     table = str(at.dataframe[0].value)
     assert "미실행 경고" in table and "홍길동" in table
+
+
+# ── 명부 수기 등록 · 개별 삭제(원장님 화면) ──────────────────────────
+def _admin(at, password="2580"):
+    at.query_params["mode"] = "admin"
+    at.run()
+    at.text_input(key="study_admin_pw").set_value(password)
+    at.button(key="FormSubmitter:study_admin_gate-🔐 관리자 화면 열기").click().run()
+    return at
+
+
+def _button(at, needle):
+    found = [b for b in at.button if needle in (b.label or "")]
+    assert found, f"'{needle}' 버튼이 없다"
+    return found[0]
+
+
+def test_admin_manual_add_registers_student(monkeypatch, app_env):
+    monkeypatch.setenv("INJAE_FAKE_NOW", "2026-12-14T09:30:00")
+    at = _admin(AppTest.from_file(str(ROOT / "app.py"), default_timeout=60))
+    at.text_input(key="manual_name_0").set_value("박산")
+    at.text_input(key="manual_school_0").set_value("횡성고등학교")
+    at.text_input(key="manual_grade_0").set_value("고2")
+    at.text_input(key="manual_class_0").set_value("2-1")
+    at.text_input(key="manual_phone4_0").set_value("3456")
+    _button(at, "명부에 등록").click().run()
+    assert not at.exception
+    saved = app_env["store"].find_student("박산", "3456")
+    assert saved and saved["grade"] == "고2" and saved["school"] == "횡성고등학교"
+    assert any("수기 등록 완료" in (s.value or "") for s in at.success), "등록 완료 안내가 보인다"
+    assert at.text_input(key="manual_name_1").value == "", "등록 뒤 입력칸이 비워진다"
+
+
+def test_admin_manual_add_reports_duplicate_and_last4_error(monkeypatch, app_env):
+    monkeypatch.setenv("INJAE_FAKE_NOW", "2026-12-14T09:30:00")
+    at = _admin(AppTest.from_file(str(ROOT / "app.py"), default_timeout=60))
+    at.text_input(key="manual_name_0").set_value("홍길동")
+    at.text_input(key="manual_school_0").set_value("횡성고")
+    at.text_input(key="manual_phone4_0").set_value("9999")
+    _button(at, "명부에 등록").click().run()
+    assert not at.exception
+    assert any("이미 명부에 있는 학생" in (e.value or "") for e in at.error)
+    assert len(app_env["store"].list_students(active_only=False)) == 2
+
+    at.text_input(key="manual_name_0").set_value("새학생")
+    at.text_input(key="manual_school_0").set_value("")
+    at.text_input(key="manual_phone4_0").set_value("010-1234-5678")
+    _button(at, "명부에 등록").click().run()
+    assert not at.exception
+    assert any("뒤 4자리만" in (e.value or "") for e in at.error)
+    assert len(app_env["store"].list_students(active_only=False)) == 2
+
+
+def test_admin_delete_student_needs_two_steps(monkeypatch, app_env):
+    monkeypatch.setenv("INJAE_FAKE_NOW", "2026-12-14T09:30:00")
+    at = _admin(AppTest.from_file(str(ROOT / "app.py"), default_timeout=60))
+    target = app_env["other"]
+    at.selectbox(key="roster_delete_pick_0").set_value(target["id"])
+    at.run()
+    assert _button(at, "삭제 확인").disabled is True, "동의 체크 전에는 지울 수 없다"
+    assert app_env["store"].get_student(target["id"]) is not None
+
+    at.checkbox(key="roster_delete_confirm_0").check().run()
+    _button(at, "삭제 확인").click().run()
+    assert not at.exception
+    store = app_env["store"]
+    assert store.get_student(target["id"]) is None
+    assert store.list_bottles(target["id"], include_archived=True) == []
+    assert any("지웠습니다" in (s.value or "") for s in at.success)
+    assert at.selectbox(key="roster_delete_pick_1"), "삭제 뒤 선택칸이 새로 그려진다"

@@ -288,10 +288,12 @@ div[data-testid="stSelectbox"] [data-baseweb="select"] *,div[data-testid="stMult
   border:1px solid #334155!important;font-weight:700!important}
 .stButton>button p,.stButton>button span,.stFormSubmitButton>button p{color:#fff!important}
 .stButton>button:hover,.stFormSubmitButton>button:hover{border-color:#fbbf24!important}
-.stButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"]{
+.stButton>button[kind="primary"],.stFormSubmitButton>button[kind="primary"],
+.stFormSubmitButton>button[kind="primaryFormSubmit"]{
   background:#fbbf24!important;border-color:#d99b08!important}
 .stButton>button[kind="primary"] p,.stButton>button[kind="primary"] span,
-.stFormSubmitButton>button[kind="primary"] p{color:#172033!important;font-weight:900!important}
+.stFormSubmitButton>button[kind="primary"] p,
+.stFormSubmitButton>button[kind="primaryFormSubmit"] p{color:#172033!important;font-weight:900!important}
 div[data-testid="stDownloadButton"] button{background:#fbbf24!important;border:1px solid #d99b08!important}
 div[data-testid="stDownloadButton"] button *{color:#172033!important;font-weight:900!important}
 [data-testid="stExpander"] details summary{background:#eef2f8!important;border-radius:8px!important}

@@ -4,6 +4,11 @@
 --
 -- v1의 study_day_logs(과목별 채우기)는 v2에서 쓰지 않는다. 이미 만들어 둔 프로젝트라면
 -- 그대로 두어도 되고(과거 기록 보존), 새 프로젝트라면 아래 테이블만 있으면 된다.
+--
+-- 명부에서 학생을 지울 때(원장님 화면 > 명부 관리 > 학생 개별 삭제) 앱은 이 스키마의
+-- `on delete cascade`에 기대지 않고 **자식 표(차감·교재·플랜·세션·고정·설정)를 먼저 지운 뒤**
+-- study_students 행을 지운다. 그래서 cascade가 없는 프로젝트에서도 같은 결과가 나오고,
+-- SQLite(외래키 없음)와 동작이 같다. 아래 cascade는 그대로 두어도 된다(이중 안전장치).
 
 create table if not exists study_students (
   id          text primary key,

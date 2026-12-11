@@ -240,3 +240,105 @@ def test_phone_stored_is_four_digits_only():
     assert only_last4("5678") == "5678"
     assert only_last4(5678) == "5678"
     assert only_last4("12") == ""
+
+
+# ── 수기 등록 ───────────────────────────────────────────────────────
+def test_add_student_registers_one(store):
+    saved = store.add_student({"name": "박산", "school": "횡성고", "grade": "고2",
+                               "class_no": "2-1", "phone4": "3456", "note": "주말 자습"})
+    assert saved["name"] == "박산" and saved["phone4"] == "3456"
+    assert saved["active"] is True and saved["note"] == "주말 자습"
+    assert [s["name"] for s in store.list_students()] == ["박산"]
+    assert store.find_student("박 산", "3456")["id"] == saved["id"], "등록하자마자 본인확인이 된다"
+
+
+def test_add_student_refuses_bad_input_without_saving(store):
+    for bad in ({"name": "", "phone4": "1234"},
+                {"name": "김인재", "phone4": "12"},
+                {"name": "김인재", "phone4": "010-1234-5678"}):
+        try:
+            store.add_student(bad)
+            raise AssertionError(f"거부되어야 한다: {bad}")
+        except ValueError:
+            pass
+    assert store.list_students(active_only=False) == []
+
+
+def test_add_student_refuses_duplicates_and_keeps_existing(store):
+    store.add_student({"name": "홍길동", "school": "횡성고", "grade": "고1",
+                       "class_no": "1-3", "phone4": "1234"})
+    try:
+        store.add_student({"name": "홍 길동", "school": "횡성고", "grade": "고3", "phone4": "9999"})
+        raise AssertionError("같은 이름·학교는 거부")
+    except ValueError as exc:
+        assert "이미 명부에 있는 학생" in str(exc)
+    students = store.list_students(active_only=False)
+    assert len(students) == 1 and students[0]["grade"] == "고1", "기존 학생을 덮어쓰지 않는다"
+
+    try:
+        store.add_student({"name": "홍길동", "school": "다른고", "phone4": "1234"})
+        raise AssertionError("이름+뒤 4자리 중복은 거부")
+    except ValueError as exc:
+        assert "뒤 4자리가 같은" in str(exc)
+    assert len(store.list_students(active_only=False)) == 1
+
+
+def test_add_student_allows_same_name_in_other_school_with_other_last4(store):
+    store.add_student({"name": "홍길동", "school": "횡성고", "phone4": "1234"})
+    store.add_student({"name": "홍길동", "school": "횡성여고", "phone4": "9999"})
+    assert len(store.list_students()) == 2
+
+
+# ── 개별 삭제 ───────────────────────────────────────────────────────
+def _fill_student(store, student):
+    store.save_plan(student["id"], "2026-12-07", ps.default_plan())
+    store.save_fixed_schedule(student["id"], None)
+    store.save_session(student["id"], "2026-12-10", started_at="09:05", closed_at="22:40")
+    store.save_settings(student["id"], {"start_time": "08:30"})
+
+
+def test_delete_student_removes_student_and_every_related_row(store, student_with_bottles, two_students):
+    student = student_with_bottles["student"]
+    other = two_students[1]
+    _fill_student(store, student)
+    store.save_plan(other["id"], "2026-12-07", ps.default_plan())
+
+    counts = store.related_counts(student["id"])
+    assert counts == {"bottle_logs": 2, "bottles": 2, "week_plans": 1,
+                      "day_sessions": 1, "fixed_schedules": 1, "settings": 1}
+
+    result = store.delete_student(student["id"])
+    assert result["student"]["name"] == "홍길동"
+    assert result["total"] == sum(counts.values()) == 8
+
+    assert store.get_student(student["id"]) is None
+    assert store.list_bottles(student["id"], include_archived=True) == []
+    assert store.list_bottle_logs(student["id"]) == []
+    assert store.list_sessions(student["id"]) == []
+    assert store.get_plan(student["id"], "2026-12-07") is None
+    assert store.get_fixed_schedule(student["id"]) == (False, None)
+    assert store.related_counts(student["id"]) == dict.fromkeys(counts, 0)
+
+    # 다른 학생 기록은 그대로
+    assert store.get_student(other["id"])["name"] == "김인재"
+    assert store.get_plan(other["id"], "2026-12-07") is not None
+    assert [s["name"] for s in store.list_students()] == ["김인재"]
+
+
+def test_delete_student_twice_is_refused(store, two_students):
+    student = two_students[0]
+    store.delete_student(student["id"])
+    try:
+        store.delete_student(student["id"])
+        raise AssertionError("이미 지운 학생은 거부")
+    except ValueError as exc:
+        assert "찾지 못했습니다" in str(exc)
+
+
+def test_delete_student_needs_an_id(store):
+    for value in ("", None, "없는-id"):
+        try:
+            store.delete_student(value)
+            raise AssertionError("거부되어야 한다")
+        except ValueError:
+            pass

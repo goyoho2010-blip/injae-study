@@ -166,7 +166,45 @@ def capture_admin(browser, base: str) -> None:
     shot(page, "31_앱_원장_학생조회.png")
     element_shot(page, ".bottle-row", "32_앱_원장_교재병_카드.png")
     element_shot(page, ".mg", "33_앱_원장_월간.png")
+    capture_roster(page, base)
     page.close()
+
+
+def capture_roster(page, base: str) -> None:
+    """명부 관리 — 수기 등록 → 명부 반영 → 개별 삭제(2단계) → 삭제 완료까지.
+
+    시험용 학생('테스트학생')을 넣었다가 그 학생만 지우므로 데모 명부는 그대로 남는다.
+    수기 등록 뒤에는 관리자 화면을 다시 열어(Streamlit이 남긴 옛 위젯 노드가 섞이지 않게) 지운다.
+    """
+    open_tab(page, "명부 관리")
+    shot(page, "70_원장_명부관리.png")
+
+    page.get_by_label("이름 *").fill("테스트학생")
+    page.get_by_label("학교").fill("횡성고등학교")
+    page.get_by_label("학년").fill("고1")
+    page.get_by_label("반").fill("1-8")
+    page.get_by_label("휴대폰 뒤 4자리 *").fill("7777")
+    shot(page, "75_원장_수기등록_입력.png", crop=False)
+    page.get_by_role("button", name="✅ 확인 — 이 학생 명부에 등록").last.click()
+    page.wait_for_timeout(2500)
+    shot(page, "76_원장_수기등록_완료.png")
+
+    # 새로 고치면 세션이 새로 생겨 비밀번호를 다시 묻는다 → 한 번 더 통과한 뒤 명부 탭으로.
+    admin_login(page, base)
+    open_tab(page, "명부 관리")
+
+    # 방금 넣은 시험용 학생을 목록에서 이름으로 고른다.
+    page.get_by_label("지울 학생").click()
+    page.wait_for_timeout(800)
+    page.get_by_role("option", name="테스트학생", exact=False).click()
+    page.wait_for_timeout(1800)
+    shot(page, "72_원장_삭제_안내.png", crop=False)
+    page.get_by_text("위 학생과 기록을 함께 지우는 것에 동의합니다").click()
+    page.wait_for_timeout(1400)
+    shot(page, "73_원장_삭제_확인.png")
+    page.get_by_role("button", name="🗑️ 삭제 확인 — 선택한 학생 지우기").click()
+    page.wait_for_timeout(3000)
+    shot(page, "74_원장_삭제_완료.png")
 
 
 def capture_phone(browser, base: str) -> None:

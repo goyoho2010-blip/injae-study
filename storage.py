@@ -13,6 +13,11 @@
   study_settings(student_id, settings, updated_at)                    -- 기준 시작/마감 시각
 
 차감 기록(bottle_logs)은 지우지 않고 쌓는다. 병의 남은 양은 `총량 - 차감 합계`로 계산한다.
+
+명부는 엑셀 일괄 업로드(upsert_students)와 수기 등록(add_student) 두 가지로 들어오고,
+학생 한 명은 `delete_student`로 지운다. 지울 때는 **자식 표를 먼저** 지운다(SQLite에는
+외래키가 없고, 수파베이스는 on delete cascade가 걸려 있어도 자식부터 지우면 어느 쪽이든
+안전하다). 남은 자식 행이 하나도 없는지 마지막에 확인한다.
 """
 
 from __future__ import annotations
@@ -26,9 +31,20 @@ from typing import Any, Iterable, Mapping
 
 import bottles as bt
 import plan_service as ps
+import roster_service as rs
 from phone_utils import normalize_last4, normalize_name, only_last4
 
 PREFIX = "study_"
+# 학생을 지울 때 함께 지워야 하는 표 — 자식(기록)부터, 부모(명부)를 마지막에.
+STUDENT_CHILD_TABLES = ("bottle_logs", "bottles", "week_plans", "day_sessions",
+                        "fixed_schedules", "settings")
+STUDENT_TABLE = "students"
+RELATED_LABELS = {
+    "bottle_logs": "차감 기록", "bottles": "교재 병", "week_plans": "주간 30분 플랜",
+    "day_sessions": "시작·마감 기록", "fixed_schedules": "📌 고정 일정", "settings": "기준 시각 설정",
+}
+# v1에서만 쓰던 표 — 있으면 학생 기록도 같이 지운다(없는 프로젝트도 있어 조용히 넘어간다).
+LEGACY_CHILD_TABLES = ("day_logs",)
 BOTTLE_FIELDS = ("subject", "textbook", "unit", "total", "paused_until", "archived", "completed_at")
 SESSION_FIELDS = ("started_at", "start_deadline", "start_late", "start_late_min",
                   "closed_at", "close_deadline", "close_late", "close_late_min", "close_pct",
@@ -190,8 +206,11 @@ class Store:
         found = self.find_student_candidates(name, last4)
         return found[0] if len(found) == 1 else None
 
-    def _save_student(self, data: Mapping) -> tuple[str, bool]:
-        """있으면 갱신, 없으면 추가. (id, 새로 추가였는지)"""
+    def _save_student(self, data: Mapping, update_existing: bool = True) -> tuple[str, bool]:
+        """있으면 갱신, 없으면 추가. (id, 새로 추가였는지)
+
+        update_existing=False면 있는 학생을 덮어쓰지 않고 (기존 id, False)만 돌려준다(수기 등록용).
+        """
         row = dict(data)
         existing = self.list_students(active_only=False)
         key = (normalize_name(row.get("name")), str(row.get("school") or "").strip())
@@ -201,6 +220,8 @@ class Store:
                 match = student
                 break
         sid = match["id"] if match else uuid.uuid4().hex
+        if match and not update_existing:
+            return sid, False
         record = {
             "id": sid,
             "name": str(row.get("name") or "").strip(),
@@ -260,6 +281,87 @@ class Store:
             added += 1 if is_new else 0
             updated += 0 if is_new else 1
         return {"added": added, "updated": updated, "skipped": skipped, "errors": errors}
+
+    def add_student(self, data: Mapping) -> dict:
+        """학생 한 명 수기 등록. 검증·중복이면 ValueError(그대로 보여 줄 안내문)."""
+        cleaned = rs.clean_input(data)
+        message = rs.duplicate_message(self.list_students(active_only=False), cleaned)
+        if message:
+            raise ValueError(message)
+        sid, is_new = self._save_student(cleaned, update_existing=False)
+        saved = self.get_student(sid)
+        if not is_new:
+            raise ValueError(f"이미 명부에 있는 학생입니다: {cleaned['name']} (같은 이름·학교)")
+        if not saved:
+            raise RuntimeError("학생을 저장한 뒤 명부에서 다시 읽지 못했습니다. 잠시 뒤 명부를 확인해 주세요.")
+        return saved
+
+    def related_counts(self, student_id: Any) -> dict[str, int]:
+        """그 학생이 가진 연관 기록의 표별 건수(삭제 전 확인 안내에 쓴다)."""
+        sid = str(student_id or "").strip()
+        if not sid:
+            return {table: 0 for table in STUDENT_CHILD_TABLES}
+        if self.mode == "Supabase":
+            counts = {}
+            for table in STUDENT_CHILD_TABLES:
+                rows = (self.sb.table(PREFIX + table).select("student_id")
+                        .eq("student_id", sid).execute().data or [])
+                counts[table] = len(rows)
+            return counts
+        with sqlite3.connect(self.db) as conn:
+            return {table: _int(conn.execute(
+                f"SELECT COUNT(*) FROM study_{table} WHERE student_id=?", (sid,)).fetchone()[0])
+                for table in STUDENT_CHILD_TABLES}
+
+    def _delete_legacy_rows(self, student_id: str, conn=None) -> None:
+        """v1 표가 남아 있는 프로젝트에서만 지운다(없으면 그냥 넘어간다)."""
+        for table in LEGACY_CHILD_TABLES:
+            if self.mode == "Supabase":
+                try:
+                    self.sb.table(PREFIX + table).delete().eq("student_id", student_id).execute()
+                except Exception:  # noqa: BLE001 - v1 표가 없는 프로젝트
+                    continue
+                continue
+            if conn is None:
+                continue
+            exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                                  (PREFIX + table,)).fetchone()
+            if exists:
+                conn.execute(f"DELETE FROM study_{table} WHERE student_id=?", (student_id,))
+
+    def delete_student(self, student_id: Any) -> dict:
+        """학생 한 명과 그 학생의 기록을 함께 지운다(되돌릴 수 없다).
+
+        돌려주는 값: {"student": 학생, "counts": {표: 건수}, "total": 합계}
+        """
+        sid = str(student_id or "").strip()
+        if not sid:
+            raise ValueError("지울 학생을 골라 주세요.")
+        student = self.get_student(sid)
+        if not student:
+            raise ValueError("명부에서 그 학생을 찾지 못했습니다(이미 지워졌을 수 있습니다).")
+        counts = self.related_counts(sid)
+
+        if self.mode == "Supabase":
+            self._delete_legacy_rows(sid)
+            for table in STUDENT_CHILD_TABLES:
+                self.sb.table(PREFIX + table).delete().eq("student_id", sid).execute()
+            self.sb.table(PREFIX + STUDENT_TABLE).delete().eq("id", sid).execute()
+            if self.get_student(sid):
+                raise RuntimeError("학생 정보가 지워지지 않았습니다. 잠시 뒤 명부를 다시 확인해 주세요.")
+        else:
+            # 한 트랜잭션: 자식 표를 먼저 지우고 명부 행을 마지막에 지운다(중간에 실패하면 모두 되돌린다).
+            with sqlite3.connect(self.db) as conn:
+                self._delete_legacy_rows(sid, conn=conn)
+                for table in STUDENT_CHILD_TABLES:
+                    conn.execute(f"DELETE FROM study_{table} WHERE student_id=?", (sid,))
+                conn.execute("DELETE FROM study_students WHERE id=?", (sid,))
+                left = conn.execute("SELECT COUNT(*) FROM study_students WHERE id=?",
+                                    (sid,)).fetchone()[0]
+                if left:
+                    raise RuntimeError("학생 정보가 지워지지 않았습니다. 잠시 뒤 명부를 다시 확인해 주세요.")
+
+        return {"student": student, "counts": counts, "total": sum(counts.values())}
 
     def deactivate_missing(self, keep: Iterable[str]) -> int:
         """이번 명부에 없는 학생을 목록에서 숨긴다(삭제하지 않는다)."""

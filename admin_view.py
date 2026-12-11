@@ -1,8 +1,8 @@
 """원장님·강사 화면 — 조회 전용.
 
 볼 수 있는 것: 학생별 정규 시간표·📌 고정, 주간 30분 플랜, 월간 플래너, 교재별 병 잔량·차감 이력,
-하루 시작/마감과 지각, 보류 교재, 미실행 경고 교재, 명부 관리(엑셀).
-없는 것: 학생 계획·기록 수정, 승인, 삭제. 학생 데이터는 학생 id로만 조회해 서로 섞이지 않는다.
+하루 시작/마감과 지각, 보류 교재, 미실행 경고 교재, 명부 관리(엑셀 일괄 · 수기 등록 · 개별 삭제).
+없는 것: 학생 계획·기록 수정, 승인. 학생 데이터는 학생 id로만 조회해 서로 섞이지 않는다.
 """
 
 from __future__ import annotations
@@ -22,16 +22,27 @@ import planner
 import render_html as rh
 import timetable as tt
 from phone_utils import normalize_name
+from storage import RELATED_LABELS
 
 ADMIN_WEEK = "admin_week"
 ADMIN_WEEK_DETAIL = "admin_week_detail"
 ADMIN_MONTH = "admin_month"
 ADMIN_STUDENT = "admin_student"
 ADMIN_DAY = "admin_day"
+ROSTER_GEN = "roster_gen"      # 수기 등록·삭제 뒤 입력칸을 비우려고 키에 붙이는 번호
 
 
 def _flash(message: str, kind: str = "success") -> None:
     st.session_state["admin_flash"] = (kind, message)
+
+
+def _roster_gen() -> int:
+    return int(st.session_state.get(ROSTER_GEN) or 0)
+
+
+def _bump_roster_gen() -> None:
+    """명부가 바뀌었으니 다음 화면에서 입력칸·선택을 새로 그린다."""
+    st.session_state[ROSTER_GEN] = _roster_gen() + 1
 
 
 def _show_flash() -> None:
@@ -83,7 +94,7 @@ def _student_data(store, student: dict, week: date, today: date) -> dict:
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
                         "학생이 입력한 정규 시간표·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v2</span>"),
+                        "<span style='color:#cbd5e1'>9 to 10 v2.2</span>"),
                 unsafe_allow_html=True)
     _show_flash()
     students = store.list_students(active_only=True)
@@ -97,7 +108,7 @@ def render(store) -> None:
     with tabs[1]:
         _detail(store, students)
     with tabs[2]:
-        _roster(store, students)
+        _roster(store)
 
 
 def _overview(store, students) -> None:
@@ -288,7 +299,8 @@ def _detail(store, students) -> None:
     st.caption("학생이 입력한 내용을 그대로 보여 줍니다. 원장님·강사 화면에서는 바꿀 수 없습니다.")
 
 
-def _roster(store, students) -> None:
+def _roster(store) -> None:
+    all_students = store.list_students(active_only=False)
     st.markdown("<div class='section-title'>표준 명부 양식</div>", unsafe_allow_html=True)
     st.caption("이름 · 학교 · 학년 · 반 · 휴대폰 뒤 4자리 · 비고 순서입니다. 뒤 4자리는 학생 본인확인에 쓰입니다.")
     st.download_button("📥 명부 양식(.xlsx) 내려받기", data=excel_service.roster_template_bytes(),
@@ -296,7 +308,7 @@ def _roster(store, students) -> None:
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                        key="roster_template_download")
 
-    st.markdown("<div class='section-title'>명부 엑셀 올리기</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>명부 엑셀 올리기 (여러 명 한꺼번에)</div>", unsafe_allow_html=True)
     upload = st.file_uploader("명부 파일(.xlsx)", type=["xlsx"], key="roster_upload")
     hide_missing = st.checkbox("이번 명부에 없는 학생은 목록에서 숨기기(삭제 아님)", value=False,
                                key="roster_hide_missing")
@@ -313,7 +325,7 @@ def _roster(store, students) -> None:
             st.warning(err)
         if rows and st.button("이 명부로 저장", type="primary", width="stretch", key="roster_save"):
             result = store.upsert_students(rows)
-            message = f"추가 {result['added']}명 · 갱신 {result['updated']}명"
+            message = f"엑셀 명부 저장 완료 — 추가 {result['added']}명 · 갱신 {result['updated']}명"
             if result["skipped"]:
                 message += f" · 건너뜀 {result['skipped']}명"
             if hide_missing:
@@ -327,18 +339,103 @@ def _roster(store, students) -> None:
                 st.warning(err)
             st.rerun()
 
-    st.markdown("<div class='section-title'>등록된 학생</div>", unsafe_allow_html=True)
-    if not students:
-        st.info("아직 명부가 비어 있습니다.")
+    _manual_add(store)
+    _roster_table(all_students)
+    _delete_student(store, all_students)
+
+
+def _manual_add(store) -> None:
+    """학생 한 명 수기 등록 — `✅ 확인`을 눌러야 저장된다(엑셀 없이)."""
+    gen = _roster_gen()
+    st.markdown("<div class='section-title'>학생 한 명 수기 등록</div>", unsafe_allow_html=True)
+    st.caption("엑셀 없이 한 명씩 등록합니다. 이름과 휴대폰 뒤 4자리는 꼭 채우고, "
+               "나머지는 비워도 됩니다(엑셀 명부와 같은 칸).")
+    with st.form(f"roster_manual_add_{gen}"):
+        left, right = st.columns([1, 1.4])
+        name = left.text_input("이름 *", key=f"manual_name_{gen}", placeholder="예: 홍길동")
+        school = right.text_input("학교", key=f"manual_school_{gen}", placeholder="예: 횡성고등학교")
+        c1, c2, c3 = st.columns(3)
+        grade = c1.text_input("학년", key=f"manual_grade_{gen}", placeholder="예: 고1")
+        class_no = c2.text_input("반", key=f"manual_class_{gen}", placeholder="예: 1-3")
+        phone4 = c3.text_input("휴대폰 뒤 4자리 *", key=f"manual_phone4_{gen}", placeholder="예: 5678")
+        note = st.text_input("비고", key=f"manual_note_{gen}", placeholder="선택")
+        submitted = st.form_submit_button("✅ 확인 — 이 학생 명부에 등록", type="primary", width="stretch")
+    if not submitted:
         return
+    try:
+        saved = store.add_student({"name": name, "school": school, "grade": grade,
+                                   "class_no": class_no, "phone4": phone4, "note": note})
+    except (ValueError, RuntimeError) as exc:
+        st.error(f"등록하지 않았습니다. {exc}")
+        return
+    _bump_roster_gen()
+    where = " ".join(x for x in (saved["school"], saved["grade"], saved["class_no"]) if x)
+    who = f"{saved['name']}({where})" if where else saved["name"]
+    _flash(f"수기 등록 완료 — {who}. 학생은 이제 '이름 + 뒤 4자리'로 앱에 들어옵니다.")
+    st.rerun()
+
+
+def _roster_table(all_students) -> None:
+    st.markdown("<div class='section-title'>등록된 학생</div>", unsafe_allow_html=True)
+    if not all_students:
+        st.info("아직 명부가 비어 있습니다. 위에서 엑셀을 올리거나 한 명씩 등록해 주세요.")
+        return
+    active = [s for s in all_students if s["active"]]
+    st.markdown(f"<div class='hint'>명부 <b>{len(all_students)}명</b> · 앱에 보이는 학생 "
+                f"<b>{len(active)}명</b> · 숨김 {len(all_students) - len(active)}명</div>",
+                unsafe_allow_html=True)
     st.dataframe([{"이름": s["name"], "학교": s["school"], "학년": s["grade"], "반": s["class_no"],
-                   "뒤 4자리": "****" + s["phone4"] if s["phone4"] else "없음"}
-                  for s in students], width="stretch", hide_index=True)
+                   "뒤 4자리": "****" + s["phone4"] if s["phone4"] else "없음",
+                   "비고": s["note"], "상태": "사용 중" if s["active"] else "숨김"}
+                  for s in all_students], width="stretch", hide_index=True)
     st.caption("학생은 앱 첫 화면에서 '이름 + 휴대폰 뒤 4자리'로 들어옵니다. "
                "뒤 4자리가 겹치는 학생이 있으면 본인확인이 되지 않으니 확인해 주세요.")
     dupes = {}
-    for s in students:
+    for s in all_students:
         dupes.setdefault((normalize_name(s["name"]), s["phone4"]), []).append(s["name"])
     clashes = [names for names in dupes.values() if len(names) > 1]
     if clashes:
         st.warning("이름과 뒤 4자리가 같은 학생이 있습니다: " + ", ".join("/".join(c) for c in clashes))
+
+
+def _delete_student(store, all_students) -> None:
+    """학생 개별 삭제 — 고르고 → 동의 체크 → `삭제 확인` 두 단계로 지운다."""
+    gen = _roster_gen()
+    st.markdown("<div class='section-title'>학생 개별 삭제</div>", unsafe_allow_html=True)
+    if not all_students:
+        st.caption("지울 학생이 없습니다.")
+        return
+    labels = {}
+    for s in all_students:
+        where = " ".join(x for x in (s["school"], s["grade"], s["class_no"]) if x)
+        label = f"{s['name']} · {where}" if where else s["name"]
+        labels[s["id"]] = label + ("" if s["active"] else " (숨김)")
+    picked = st.selectbox("지울 학생", list(labels), index=None, format_func=lambda i: labels[i],
+                          key=f"roster_delete_pick_{gen}", placeholder="학생을 고르세요")
+    if not picked:
+        st.caption("학생을 고르면 함께 지워지는 기록(플랜·교재·차감·시작/마감)을 먼저 보여 드립니다. "
+                   "이름만 목록에서 빼려면 엑셀 업로드의 '숨기기'를 쓰세요.")
+        return
+    target = next(s for s in all_students if s["id"] == picked)
+    counts = store.related_counts(picked)
+    parts = [f"{RELATED_LABELS.get(k, k)} {v}건" for k, v in counts.items() if v]
+    detail = " · ".join(parts) if parts else "연관 기록 없음"
+    where = " ".join(x for x in (target["school"], target["grade"], target["class_no"]) if x)
+    st.markdown(
+        f"<div class='warn'>🗑️ <b>{btl.esc(target['name'])}</b> ({btl.esc(where or '학교·학년 미기재')}) 학생과 "
+        f"아래 기록이 함께 지워집니다 — <b>되돌릴 수 없습니다.</b><br>"
+        f"{btl.esc(detail)} · 합계 {sum(counts.values())}건</div>", unsafe_allow_html=True)
+    confirm = st.checkbox("위 학생과 기록을 함께 지우는 것에 동의합니다", key=f"roster_delete_confirm_{gen}")
+    # 동의 전에는 누를 수 없고(회색), 동의하면 주황 '삭제 확인' 버튼이 된다.
+    if st.button("🗑️ 삭제 확인 — 선택한 학생 지우기", type="primary" if confirm else "secondary",
+                 width="stretch", disabled=not confirm, key=f"roster_delete_btn_{gen}"):
+        try:
+            result = store.delete_student(picked)
+        except (ValueError, RuntimeError) as exc:
+            st.error(f"지우지 못했습니다. {exc}")
+            return
+        _bump_roster_gen()
+        left = len(store.list_students(active_only=False))
+        _flash(f"삭제 완료 — {result['student']['name']} 학생을 명부에서 지웠습니다"
+               f"(연관 기록 {result['total']}건 함께 정리 · 남은 명부 {left}명).")
+        st.rerun()
