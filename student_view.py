@@ -1118,6 +1118,17 @@ def _tab_bottles(store, student: dict, settings: dict, today: date) -> None:
                 st.markdown(rh.deduction_history_html(own[-12:], by_id), unsafe_allow_html=True)
 
 
+def _student_tabs():
+    """학생 탭 4개 — 저장(폼 제출) 뒤에도 보던 탭이 유지되도록 key를 준다(Streamlit 1.55+).
+
+    예전 Streamlit에서는 key 인자가 없어 TypeError가 나므로, 그때는 그냥 탭으로 그린다.
+    """
+    try:
+        return st.tabs(TABS, key="study_tabs")
+    except TypeError:
+        return st.tabs(TABS)
+
+
 def render(store, student: dict) -> None:
     today = clock.today()
     settings = store.get_settings(student["id"])
@@ -1138,7 +1149,7 @@ def render(store, student: dict) -> None:
         st.markdown("<div class='warn'>명부에 휴대폰 뒤 4자리가 없습니다. 원장님께 알려 주세요.</div>",
                     unsafe_allow_html=True)
 
-    tabs = st.tabs(TABS, key="study_tabs")
+    tabs = _student_tabs()
     with tabs[0]:
         _tab_today(store, student, settings, today)
     with tabs[1]:
