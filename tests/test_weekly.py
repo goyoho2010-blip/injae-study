@@ -111,6 +111,34 @@ def test_matrix_and_apply_matrix_protect_fixed_cells():
     assert "09:00" not in cleared.get("mon", {})
 
 
+def test_editor_frame_keeps_mon_voca_and_restores_it_when_blanked():
+    """폰에서 월 07:00 VOCA가 빈칸으로 보이던 문제 — 표 데이터는 언제나 VOCA이고,
+    고친 칸(빈칸)은 저장할 때 원래대로 되돌아간다."""
+    cells = wk.default_cells()
+    frame = wk.editor_frame(cells)
+    assert frame.loc["07:00~08:00", "월"] == "VOCA"     # 첫 데이터 칸부터 값이 있다
+    assert frame.loc["07:00~08:00", "화"] == "VOCA"
+    assert frame.loc["07:00~08:00", "수"] == ""
+
+    blanked = frame.copy()
+    blanked.loc["07:00~08:00", "월"] = ""
+    restored, changed = wk.apply_frame(cells, blanked)
+    assert wk.cell_text(restored["mon"]["07:00"]) == "VOCA"
+    assert changed == ["월 07:00~08:00"]
+
+
+def test_apply_frame_follows_labels_when_table_is_sorted():
+    """엑셀처럼 행·열을 정렬해도(위치가 바뀌어도) 칸이 엇갈리지 않는다."""
+    cells = wk.set_cell({}, "mon", "09:00", "math", "마플수능기출", "30문항", 30, "문항")
+    cells = wk.set_cell(cells, "wed", "08:00", "korean", "매3문", "2지문", 2, "지문")
+    frame = wk.editor_frame(cells)
+    shuffled = frame.sort_index(ascending=False)[["수", "월", "화", "목", "금", "토", "일"]]
+    saved, _ = wk.apply_frame(cells, shuffled)
+    assert saved["mon"]["09:00"]["textbook"] == "마플수능기출"
+    assert saved["wed"]["08:00"]["textbook"] == "매3문"
+    assert "09:00" not in saved.get("wed", {})
+
+
 def test_summary_and_goal_bottles():
     cells = wk.set_cell({}, "mon", "09:00", "math", "마플수능기출", "30문항", 30, "문항")
     cells = wk.set_cell(cells, "tue", "09:00", "math", "마플수능기출", "20문항", 20, "문항")
@@ -200,18 +228,22 @@ def test_weekly_tab_fill_and_confirm_opens_today_bottles(app_env):
     at = _login(_app())
     assert not at.exception
     texts = _texts(at)
-    assert "자기주도 학습 플랜" in texts
+    assert "자기주도 학습플랜 작성" in texts
+    assert "완성된 학습플랜" in texts
     assert "VOCA" in texts and "인재관" in texts
     # 참고 자료 카드(자기주도 학습표·추천 교재·팁·권장 시간)
     assert "학습플랜 작성의 팁" in texts and "3월 모의평가는 연습이 아니다" in texts
     assert "마더텅 수능기출" in texts and "워드마스터 수능2000" in texts
+    # 엑셀형 표(편집기)의 첫 칸에도 VOCA가 보인다(폰에서 빈칸으로 보이던 문제)
+    editor = at.data_editor[0].value
+    assert editor.loc["07:00~08:00", "월"] == "VOCA"
 
-    at.selectbox(key=f"wkc_day_{WEEK}").set_value("mon")
-    at.selectbox(key=f"wkc_row_{WEEK}").set_value("09:00")
-    at.selectbox(key=f"wkc_subject_{WEEK}").set_value("math")
-    at.text_input(key=f"wkc_manual_{WEEK}").set_value("마플수능기출")
-    at.number_input(key=f"wkc_qty_{WEEK}").set_value(40)
-    at.button(key=f"FormSubmitter:wk_cell_{WEEK}-이 칸에 넣기").click().run()
+    at.selectbox(key=f"fill_day_{WEEK}").set_value("mon")
+    at.selectbox(key=f"fill_row_{WEEK}").set_value("09:00")
+    at.selectbox(key=f"fill_subject_{WEEK}").set_value("math")
+    at.text_input(key=f"fill_manual_{WEEK}").set_value("마플수능기출")
+    at.number_input(key=f"fill_qty_{WEEK}").set_value(40)
+    at.button(key=f"fill_apply_{WEEK}").click().run()
     assert not at.exception
     plan = app_env["store"].get_plan(app_env["student"]["id"], WEEK)
     assert plan["weekly"]["cells"]["mon"]["09:00"]["textbook"] == "마플수능기출"
@@ -227,18 +259,17 @@ def test_weekly_tab_fill_and_confirm_opens_today_bottles(app_env):
     assert bottles[0]["total"] == 40
     # 오늘 화면: 오늘 계획 + 목표량만큼 가득 찬 교과 병
     texts = _texts(at)
-    assert "오늘의 자기주도 학습" in texts
     assert "마플수능기출" in texts and "오늘 목표 40문항" in texts
     assert "확정되었습니다" in texts
 
 
 def test_fixed_cell_is_not_editable_by_the_form(app_env):
     at = _login(_app())
-    at.selectbox(key=f"wkc_day_{WEEK}").set_value("mon")
-    at.selectbox(key=f"wkc_row_{WEEK}").set_value("07:00")
-    at.selectbox(key=f"wkc_subject_{WEEK}").set_value("math")
-    at.text_input(key=f"wkc_manual_{WEEK}").set_value("마플수능기출")
-    at.button(key=f"FormSubmitter:wk_cell_{WEEK}-이 칸에 넣기").click().run()
+    at.selectbox(key=f"fill_day_{WEEK}").set_value("mon")
+    at.selectbox(key=f"fill_row_{WEEK}").set_value("07:00")
+    at.selectbox(key=f"fill_subject_{WEEK}").set_value("math")
+    at.text_input(key=f"fill_manual_{WEEK}").set_value("마플수능기출")
+    at.button(key=f"fill_apply_{WEEK}").click().run()
     assert not at.exception
     assert any("고정 칸" in (e.value or "") for e in at.error)
     plan = app_env["store"].get_plan(app_env["student"]["id"], WEEK)
@@ -287,8 +318,9 @@ def test_start_and_close_popups_show_time_and_plan(app_env, monkeypatch):
     assert "오늘 목표 — 수학 마플수능기출 30문항" in texts
 
     bottle = store.list_bottles(student["id"])[0]
-    at.number_input(key=f"close_amt_{bottle['id']}").set_value(30)
-    at.button(key=f"FormSubmitter:close_day_form-■ 오늘 마감하고 차감 정산").click().run()
+    at.checkbox(key="close_chk_math|마플수능기출").check().run()
+    assert not at.exception
+    at.button(key="FormSubmitter:close_day_form-■ 오늘 마감하고 차감 정산").click().run()
     assert not at.exception
     texts = _texts(at)
     assert "완성도" in texts and "−30" in texts
@@ -296,3 +328,50 @@ def test_start_and_close_popups_show_time_and_plan(app_env, monkeypatch):
     assert session["closed_at"] == "09:18"
     logs = store.list_bottle_logs(student["id"], TODAY, TODAY)
     assert [(row["bottle_id"], row["amount"]) for row in logs] == [(bottle["id"], 30)]
+
+
+def test_bottles_show_before_start_and_reflect_close(app_env):
+    """앱을 열면 시작 전에도 오늘 목표량 병이 보이고, 마감 셀프 확인만큼 줄어든다."""
+    store, student = app_env["store"], app_env["student"]
+    cells = wk.set_cell({}, "mon", "09:00", "math", "마플수능기출", "30문항", 30, "문항")
+    plan = ps.normalize_plan({})
+    result = wk.ensure_bottles(store, student["id"], cells)
+    plan["weekly"] = {"status": "confirmed", "confirmed_at": "2026-12-13T10:00:00",
+                      "cells": cells, "links": result["links"]}
+    store.save_plan(student["id"], WEEK, plan)
+
+    at = _login(_app())          # 시작 전(08:50)
+    texts = _texts(at)
+    assert "오늘의 학습량" in texts
+    assert "오늘 목표 30문항" in texts            # 병이 목표량 그대로 보인다
+    assert "오늘 시작을 누르면 오늘의 교재 병" not in texts  # 접어 두지 않는다
+
+    at.button(key="today_start").click().run()
+    assert not at.exception
+    assert "오늘 목표 30문항" in _texts(at)       # 시작해도 목표량이 보인다
+
+    at.checkbox(key="close_chk_math|마플수능기출").check().run()
+    at.button(key="FormSubmitter:close_day_form-■ 오늘 마감하고 차감 정산").click().run()
+    assert not at.exception
+    texts = _texts(at)
+    assert "오늘 목표 달성" in texts               # 마감 뒤 = 차감 적용된 병
+    assert "오늘 마감을 마쳤습니다" in texts
+
+
+def test_recommended_book_button_fills_the_chosen_cell(app_env):
+    """추천 교재 버튼을 누르면 고른 칸에 자동으로 들어간다."""
+    store, student = app_env["store"], app_env["student"]
+    at = _login(_app())
+    at.selectbox(key=f"fill_day_{WEEK}").set_value("tue")
+    at.selectbox(key=f"fill_row_{WEEK}").set_value("10:00")
+    at.selectbox(key=f"fill_subject_{WEEK}").set_value("math")
+    at.run()
+    books = list(wk.books_for("math"))
+    at.button(key=f"fill_book_{WEEK}_{books.index('마플수능기출')}").click().run()
+    assert not at.exception
+    saved = store.get_plan(student["id"], WEEK)
+    cell = saved["weekly"]["cells"]["tue"]["10:00"]
+    assert cell["textbook"] == "마플수능기출" and cell["subject"] == "math"
+    assert cell["qty"] == 30 and cell["goal"] == "30문항"
+    # 고른 칸 표시·완성 표 모두에 반영된다
+    assert "마플수능기출" in _texts(at)

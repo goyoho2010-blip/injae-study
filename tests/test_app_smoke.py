@@ -95,10 +95,14 @@ def test_student_screen_shows_tabs_timetable_and_textbook_bottles(app_env):
     assert not at.exception
     assert at.session_state["study_student_id"] == app_env["student"]["id"]
     labels = [t.label for t in at.tabs]
-    for name in ["오늘", "주간 학습플랜", "주간 30분 플랜", "월간 플래너", "정규 시간표", "교재 병"]:
+    for name in ["오늘 시작과 마감", "자기주도 학습플랜 작성", "정규 시간표", "교재 병"]:
         assert name in labels
+    # 중복되던 탭(주간 학습플랜·주간 30분 플랜·월간 플래너)은 사라졌다
+    for old in ["주간 학습플랜", "주간 30분 플랜", "월간 플래너"]:
+        assert old not in labels
     texts = _texts(at)
-    assert "오늘의 교재 병" in texts
+    assert "오늘의 학습량" in texts
+    assert at.radio(key="study_plan_view").options == ["일단위", "주단위"]
     assert "특강 국영수" in texts and "정규수업" in texts and "의무" in texts
     assert "09:00" in texts and "22:50" in texts
     assert "자율학습" in texts
@@ -179,12 +183,12 @@ def test_pause_button_sets_2_to_5_day_pause(app_env):
 
 def test_slot_add_persists_30_minute_block(app_env):
     at = _login(_app())
-    at.selectbox(key="week_2026-12-14_start").set_value("09:00")
-    at.selectbox(key="week_2026-12-14_end").set_value("09:30")
-    at.selectbox(key="week_2026-12-14_subject").set_value("math")
-    at.text_input(key="week_2026-12-14_book").set_value("마플 수1")
-    at.text_input(key="week_2026-12-14_goal").set_value("10문항")
-    at.button(key="FormSubmitter:week_2026-12-14_slot_form-30분 플랜에 추가").click().run()
+    at.selectbox(key="today_slot_start").set_value("09:00")
+    at.selectbox(key="today_slot_end").set_value("09:30")
+    at.selectbox(key="today_slot_subject").set_value("math")
+    at.text_input(key="today_slot_book").set_value("마플 수1")
+    at.text_input(key="today_slot_goal").set_value("10문항")
+    at.button(key="FormSubmitter:today_slot_add-30분 플랜에 추가").click().run()
     assert not at.exception
     import planner
 
@@ -208,11 +212,15 @@ def test_timetable_tab_holiday_and_fixed_info(app_env):
     assert "성탄절" in texts and "휴관" in texts
 
 
-def test_month_planner_shows_holiday(app_env):
+def test_plan_view_switch_day_and_week(app_env):
     at = _login(_app())
-    texts = _texts(at)
-    assert "월간 플래너" in texts
-    assert "성탄절" in texts
+    assert at.radio(key="study_plan_view").options == ["일단위", "주단위"]
+    assert at.radio(key="study_plan_view").value == "일단위"
+    assert "오늘 계획 <b>" in _texts(at)      # 일단위 = 오늘 계획 카드
+    at.radio(key="study_plan_view").set_value("주단위").run()
+    assert not at.exception
+    assert at.radio(key="study_plan_view").value == "주단위"
+    assert "오늘 계획 <b>" not in _texts(at)   # 주단위 = 오늘 카드 대신 주간표
 
 
 def test_admin_gate_and_read_only(monkeypatch, app_env):

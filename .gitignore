@@ -15,3 +15,6 @@ venv/
 .DS_Store
 .capture-v3/
 .verify-editor/
+.capture-v31*/
+.shot31.log
+*.log

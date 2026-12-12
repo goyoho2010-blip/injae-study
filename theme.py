@@ -299,6 +299,18 @@ div[data-testid="stDownloadButton"] button *{color:#172033!important;font-weight
 [data-testid="stExpander"] details summary{background:#eef2f8!important;border-radius:8px!important}
 [data-testid="stExpander"] details summary *{color:#16213a!important;font-weight:700!important}
 [data-baseweb="tab-list"] button[aria-selected="true"]{color:#b45309!important;font-weight:900!important}
+/* 학생 탭 4개가 폰 폭에서도 한 눈에 들어오게 (Streamlit 1.5x+ 는 div[role=tab]) */
+[data-testid="stTabs"] [role="tablist"]{gap:2px!important;overflow-x:auto!important}
+[data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
+  padding:0!important;white-space:nowrap!important;font-size:13px!important}
+[data-testid="stTabs"] [role="tab"]{padding:8px 9px!important}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"],
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] *{color:#b45309!important;font-weight:900!important}
+@media (max-width:640px){
+  [data-testid="stTabs"] [role="tab"]{padding:7px 5px!important}
+  [data-testid="stTabs"] [role="tab"],[data-testid="stTabs"] [role="tab"] *{
+    font-size:11.5px!important;letter-spacing:-.3px}
+}
 
 /* 브랜드 로고 */
 .brand-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:0 2px 8px}

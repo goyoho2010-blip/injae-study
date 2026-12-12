@@ -51,6 +51,7 @@ def _row(hour: int) -> dict:
 ROWS: tuple[dict, ...] = tuple(_row(h) for h in HOURS)
 ROW_KEYS = tuple(r["key"] for r in ROWS)
 ROW_BY_KEY = {r["key"]: r for r in ROWS}
+ROW_BY_LABEL = {r["label"]: r["key"] for r in ROWS}
 SLOT_MINUTES = 60
 
 DAY_KEYS = ps.DAY_KEYS
@@ -355,6 +356,69 @@ def apply_matrix(cells: Any, texts: Iterable[Iterable[Any]]) -> tuple[dict, list
                 parsed = parse_text(text)
                 if parsed:
                     out.setdefault(day, {})[row_key] = parsed
+    return normalize_cells(out), fixed_changed
+
+
+def editor_frame(cells: Any):
+    """엑셀 편집기(st.data_editor)에 넣는 표 — 행=시간, 열=월~일, 칸은 글자 그대로.
+
+    고정 칸(VOCA·점심·저녁·인재관)도 글자로 넣는다. 학생이 고쳐도 apply_frame이
+    원래대로 되돌린다(고정 칸은 학생이 바꿀 수 없다).
+    """
+    import pandas as pd
+
+    grid = matrix(cells)
+    return pd.DataFrame(
+        {label: [row["texts"][i] for row in grid["rows"]]
+         for i, label in enumerate(grid["header"])},
+        index=[row["label"] for row in grid["rows"]])
+
+
+def apply_frame(cells: Any, frame: Any) -> tuple[dict, list[str]]:
+    """편집 결과(DataFrame)를 칸으로 — 행은 '시간' 글자, 열은 '월~일' 글자로 찾는다.
+
+    위치가 아닌 이름으로 찾으므로, 엑셀처럼 열을 정렬해도 칸이 엇갈리지 않는다.
+    고정 칸을 고쳤으면 원래 글자로 두고 그 목록을 돌려준다.
+    """
+    base = normalize_cells(cells)
+    if frame is None:
+        return base, []
+    texts: dict[tuple[str, str], str] = {}
+    try:
+        rows = frame.reset_index().values.tolist()
+        columns = [str(column) for column in frame.columns]
+    except Exception:  # noqa: BLE001 - DataFrame이 아니면 조용히 넘긴다
+        return base, []
+    days = [ps.LABEL_TO_DAY_KEY.get(column, "") for column in columns]
+    for values in rows:
+        if not values:
+            continue
+        row_key = ROW_BY_LABEL.get(str(values[0]), "")
+        if not row_key:
+            continue
+        for i, day in enumerate(days):
+            if not day:
+                continue
+            raw = values[i + 1] if i + 1 < len(values) else ""
+            texts[(day, row_key)] = "" if raw is None else str(raw).strip()
+    if not texts:
+        return base, []
+    out: dict[str, dict[str, dict]] = {day: dict(rows) for day, rows in base.items()}
+    fixed_changed: list[str] = []
+    for (day, row_key), text in texts.items():
+        if is_fixed(day, row_key):
+            if text != cell_text(FIXED_CELLS[(day, row_key)]):
+                fixed_changed.append(f"{ps.DAY_KEY_TO_LABEL[day]} {ROW_BY_KEY[row_key]['label']}")
+            continue
+        current = out.get(day, {}).get(row_key)
+        if cell_text(current) == text:
+            continue
+        if not text:
+            out.get(day, {}).pop(row_key, None)
+        else:
+            parsed = parse_text(text)
+            if parsed:
+                out.setdefault(day, {})[row_key] = parsed
     return normalize_cells(out), fixed_changed
 
 
