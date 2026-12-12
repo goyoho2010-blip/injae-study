@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import brand
 from phone_utils import normalize_last4, normalize_name
 
 ROUTE_STUDENT = "student"
@@ -104,9 +105,11 @@ def render_student_login(store, title: str = "9 to 10", notice: str = "") -> Non
     """학생 본인확인 화면. 통과하면 이어서 학생 화면이 그려진다."""
     import streamlit as st
 
+    st.markdown(brand.brand_bar_html(), unsafe_allow_html=True)
     st.markdown(
-        "<div class='login-hero'><div class='lh-kicker'>횡성인재육성관 고등부</div>"
-        "<h2>9 to 10 자습 관리</h2><div class='lh-sub'>오늘 공부한 만큼 교재 병의 남은 분량이 줄어듭니다.</div></div>",
+        "<div class='login-hero'><div class='lh-kicker'>횡성인재육성관 고등부 · 대성학력개발연구소</div>"
+        "<h2>9 to 10 자습 관리</h2><div class='lh-sub'>자기주도 학습 플랜을 세우고, 오늘 공부한 만큼 "
+        "교재 병의 남은 분량이 줄어듭니다.</div></div>",
         unsafe_allow_html=True)
     if notice:
         st.info(notice)
@@ -126,7 +129,7 @@ def render_admin_password_gate(expected_password: Any) -> None:
     import streamlit as st
 
     st.markdown("<div class='login-hero'><h2>9 to 10 · 원장님 화면</h2>"
-                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v2.2.1</div></div>", unsafe_allow_html=True)
+                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v3.0</div></div>", unsafe_allow_html=True)
     if not normalize_password(expected_password):
         mark_admin_authenticated()
         st.rerun()

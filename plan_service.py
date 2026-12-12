@@ -263,14 +263,20 @@ def normalize_fixed(raw: Any) -> dict | None:
 
 
 def default_plan() -> dict:
-    return {"version": PLAN_VERSION, "timetable": {"week": {}, "fixed": None}, "slots": {}}
+    from weekly import default_weekly
+
+    return {"version": PLAN_VERSION, "timetable": {"week": {}, "fixed": None}, "slots": {},
+            "weekly": default_weekly()}
 
 
 def normalize_plan(plan: Any) -> dict:
     """오래된·일부만 저장된 plan도 화면에서 안전하게 쓸 수 있게 채운다."""
+    from weekly import default_weekly, normalize_weekly
+
     if not isinstance(plan, Mapping):
         return default_plan()
     timetable = plan.get("timetable") if isinstance(plan.get("timetable"), Mapping) else {}
+    weekly = plan.get("weekly")
     return {
         "version": PLAN_VERSION,
         "timetable": {
@@ -278,6 +284,7 @@ def normalize_plan(plan: Any) -> dict:
             "fixed": normalize_fixed(timetable.get("fixed")),
         },
         "slots": normalize_slots(plan.get("slots")),
+        "weekly": normalize_weekly(weekly) if isinstance(weekly, Mapping) else default_weekly(),
     }
 
 

@@ -13,3 +13,5 @@ venv/
 *.sqlite3
 .env
 .DS_Store
+.capture-v3/
+.verify-editor/

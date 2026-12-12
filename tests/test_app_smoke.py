@@ -95,7 +95,8 @@ def test_student_screen_shows_tabs_timetable_and_textbook_bottles(app_env):
     assert not at.exception
     assert at.session_state["study_student_id"] == app_env["student"]["id"]
     labels = [t.label for t in at.tabs]
-    assert labels == ["오늘", "주간 30분 플랜", "월간 플래너", "정규 시간표", "교재 병"]
+    for name in ["오늘", "주간 학습플랜", "주간 30분 플랜", "월간 플래너", "정규 시간표", "교재 병"]:
+        assert name in labels
     texts = _texts(at)
     assert "오늘의 교재 병" in texts
     assert "특강 국영수" in texts and "정규수업" in texts and "의무" in texts

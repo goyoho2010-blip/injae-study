@@ -300,6 +300,123 @@ div[data-testid="stDownloadButton"] button *{color:#172033!important;font-weight
 [data-testid="stExpander"] details summary *{color:#16213a!important;font-weight:700!important}
 [data-baseweb="tab-list"] button[aria-selected="true"]{color:#b45309!important;font-weight:900!important}
 
+/* 브랜드 로고 */
+.brand-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:0 2px 8px}
+.brand-left{display:flex;align-items:center;gap:10px}
+.brand-left img.logo-hwang{height:34px;display:block;background:#fff;border-radius:8px;padding:3px 6px}
+.brand-app{font-size:12px;font-weight:900;letter-spacing:2.4px;color:#0f172a!important}
+.brand-right{display:flex;align-items:center;gap:8px}
+.brand-right img.logo-daesung{height:28px;display:block}
+.hero-logo img{height:44px;display:block}
+.hero-logo{background:#fff;border-radius:10px;padding:5px 8px;display:flex;align-items:center;
+  box-shadow:0 2px 8px rgba(0,0,0,.25)}
+.hero-main{flex:1 1 auto;min-width:0;margin-left:6px}
+.hero-logo2 img{height:22px;display:block;background:#fff;border-radius:6px;padding:2px 5px}
+.hero-logo2{margin-top:10px;display:flex;justify-content:flex-end}
+
+/* 자기주도 학습 플랜(엑셀형) */
+.wk{background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px 8px;
+  box-shadow:0 3px 14px rgba(15,23,42,.06)}
+.wk-top{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;
+  border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;flex-wrap:wrap}
+.wk-title{display:flex;align-items:center;gap:10px}
+.wk-logo img{height:38px;display:block}
+.wk-h1{font-size:20px;font-weight:900;letter-spacing:1px;color:#0f172a!important}
+.wk-meta{display:flex;align-items:center;gap:8px;font-size:11px;color:#475569!important;flex-wrap:wrap}
+.wk-meta b{font-size:12px;color:#0f172a!important}
+.wk-badge{background:#eef2f8;color:#475569;font-weight:900;border-radius:999px;padding:2px 8px;font-size:10px}
+.wk-badge.on{background:#dcfce7;color:#166534}
+.wk-scroll{overflow-x:auto}
+table.wk-table{border-collapse:collapse;width:100%;min-width:780px;table-layout:fixed}
+.wk-table th,.wk-table td{border:1px solid #94a3b8;padding:2px 4px;text-align:center;
+  vertical-align:middle;font-size:11px;color:#1f2937!important;height:29px}
+.wk-table thead th{background:#f1f5f9;font-weight:900;font-size:11.5px;color:#0f172a!important}
+.wk-time{background:#f8fafc;font-size:9.5px;font-weight:800;color:#334155!important;white-space:nowrap}
+col.wk-c-time{width:80px}
+.wk-day.is-today{background:#fef3c7!important;color:#92400e!important}
+.wk-guide-head{background:#fff7ed!important;font-size:9.5px!important;color:#9a3412!important}
+.wk-guide{background:#fffdf7;font-size:9px;color:#78350f!important;text-align:left!important;padding:1px 4px!important}
+.wk-guide small{display:block;color:#92400e;font-size:8.5px;font-weight:700}
+.g-yellow{background:#fde047!important;color:#713f12!important;font-weight:900}
+.g-blue{background:#bfdbfe!important;color:#1e3a8a!important;font-weight:900}
+.g-red{background:#f87171!important;color:#7f1d1d!important;font-weight:900}
+.wkc-voca{background:#ecfdf5;color:#047857!important;font-weight:900;font-size:10px!important}
+.wkc-meal{background:#fffbeb;color:#92400e!important;font-weight:900;font-size:10px!important}
+.wkc-injae{background:#fde047!important;color:#713f12!important;font-weight:900;font-size:10px!important}
+.wkc-study{background:#f8fbff}
+.wkc-in{display:flex;flex-direction:column;line-height:1.2}
+.wkc-in b{font-size:10px}
+.wkc-in span{font-size:9px;color:#334155!important}
+.wkc-in em{font-size:8.5px;color:#64748b!important;font-style:normal}
+.wk-legend{display:flex;gap:10px;flex-wrap:wrap;font-size:10px;color:#475569!important;margin-top:6px}
+.i-fixed{background:#fde047}
+.wk-bottom{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:8px;
+  border-top:1px dashed #cbd5e1;padding-top:6px}
+.wk-bottom img{height:26px}
+.wk-bottom span{font-size:9.5px;color:#64748b!important;font-weight:800;letter-spacing:.5px}
+
+/* 주간 합계 지표 */
+.ws{margin:8px 0 2px}
+.ws-row{display:flex;gap:8px;flex-wrap:wrap}
+.ws-box{flex:1 1 110px;background:#fff;border:1px solid #dde5f1;border-radius:10px;padding:6px 10px;
+  display:flex;flex-direction:column;gap:1px}
+.ws-box span{font-size:10px;color:#64748b!important;font-weight:700}
+.ws-box b{font-size:17px;color:#0f172a!important;font-weight:900;line-height:1.2}
+.ws-subs{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.ws-sub{flex:0 1 auto;background:#f8fbff;border:1px solid #dde5f1;border-left-width:4px;
+  border-radius:8px;padding:3px 9px;display:flex;gap:6px;align-items:baseline}
+.ws-sub span{font-size:10px;color:#475569!important;font-weight:800}
+.ws-sub b{font-size:12px;color:#0f172a!important;font-weight:900}
+
+/* 오늘 계획 */
+.tp{background:#fff;border:1px solid #dde5f1;border-radius:12px;padding:8px 10px}
+.tp-row{display:flex;gap:8px;align-items:center;padding:3px 0;border-bottom:1px dashed #eef2f8}
+.tp-row:last-child{border-bottom:none}
+.tp-time{width:96px;font-size:10px;font-weight:800;color:#475569!important;text-align:center}
+.tp-main{flex:1;border-left:5px solid #4f83ff;background:#f8fbff;border-radius:7px;
+  padding:4px 8px;font-size:11.5px}
+.tp-main b{margin-right:6px}
+.tp-main span{color:#334155!important}
+.tp-main em{color:#94a3b8!important;font-style:normal;margin-left:6px;font-size:10px}
+.tp-sum{font-size:11px;color:#475569!important;margin-top:5px;text-align:right}
+.tp-note{font-size:10.5px;color:#b45309!important;margin-top:3px}
+.wk-custom{background:#334155!important;border-color:#334155!important}
+.wk-custom p,.wk-custom span,.wk-custom label{color:#f8fafc!important}
+
+/* 참고 카드(자기주도 학습표·추천 교재·팁·하루 권장 시간) */
+.ref-card{background:#fff;border:1px solid #dde5f1;border-radius:12px;padding:10px 12px}
+.ref-h{font-size:12px;font-weight:900;color:#b45309!important;margin-bottom:5px}
+.ref-table{width:100%;border-collapse:collapse;font-size:11px}
+.ref-table th{text-align:left;padding:4px 6px;background:#f1f5f9;color:#334155!important;
+  font-weight:800;border:1px solid #e2e8f0;width:44%;font-size:10px}
+.ref-table td{padding:4px 6px;border:1px solid #e2e8f0;color:#1f2937!important;font-size:10px}
+.ref-note{font-size:10px;color:#94a3b8!important;margin-top:6px;line-height:1.45}
+.book-group{margin-bottom:9px}
+.book-group:last-child{margin-bottom:0}
+.book-head{border-left:4px solid #334155;padding-left:7px;margin-bottom:4px}
+.book-head b{font-size:12px}
+.book-head small{display:block;font-size:9.5px;color:#94a3b8!important}
+.book-chips{display:flex;flex-wrap:wrap;gap:4px}
+.book-chip{font-size:9.5px;background:#eef4ff;border:1px solid #cddcf7;color:#1e3a8a!important;
+  border-radius:999px;padding:2px 7px}
+.tip-list{list-style:none;margin:0;padding:0;font-size:11.5px}
+.tip-list li{padding:3px 0;color:#1f2937!important;display:flex;gap:6px;align-items:center;
+  border-bottom:1px dashed #eef2f8;line-height:1.35}
+.tip-list li:last-child{border-bottom:none}
+.tip-no{background:#fbbf24;color:#172033!important;font-weight:900;border-radius:50%;
+  width:16px;height:16px;display:inline-flex;align-items:center;justify-content:center;
+  font-size:9.5px;flex:0 0 16px}
+.guide-chip{display:inline-block;border-radius:3px;padding:2px 6px;font-size:9.5px;font-weight:800}
+
+/* 학습 시작·마감 팝업 */
+.popup-card{background:#fffbeb;border:2px solid #f59e0b;border-radius:14px;padding:12px 14px;
+  margin:8px 0 6px;box-shadow:0 10px 26px rgba(180,83,9,.18);animation:pop .35s ease}
+@keyframes pop{from{transform:scale(.97);opacity:.4}to{transform:scale(1);opacity:1}}
+.popup-h{font-size:15px;font-weight:900;color:#b45309!important;margin-bottom:6px}
+.dlg-time{font-size:13px;color:#334155!important;margin:2px 0 6px}
+.dlg-time b{color:#0f172a!important;font-size:15px}
+.dlg-note{font-size:10.5px;color:#94a3b8!important;margin-top:6px}
+
 /* 휴대폰 */
 @media (max-width: 640px){
   .block-container{padding-top:1rem}
@@ -318,6 +435,16 @@ div[data-testid="stDownloadButton"] button *{color:#172033!important;font-weight
   .mg-cell{min-height:56px;padding:4px}
   .mg-holiday,.mg-plan{font-size:8.5px}
   .dd-logs li{font-size:11px}
+  .brand-app{display:none}
+  .brand-left img.logo-hwang{height:28px}
+  .brand-right img.logo-daesung{height:22px}
+  .hero-logo img{height:34px}
+  .hero-logo2 img{height:20px;margin-top:4px}
+  .wk-h1{font-size:15px;letter-spacing:0}
+  .wk-logo img{height:28px}
+  .wk-top{align-items:flex-start}
+  .wk-meta{font-size:10px}
+  .tp-time{width:78px;font-size:9px}
 }
 [data-testid="stSidebar"]{background:#0f172a!important}
 [data-testid="stSidebar"] *{color:#f8fafc!important;-webkit-text-fill-color:#f8fafc!important}

@@ -23,7 +23,11 @@ create table if not exists study_students (
   created_at  timestamptz not null default now()
 );
 
--- 주별 plan(JSON): timetable(주간 교과시간·📌 고정) + slots(30분 플랜)
+-- 주별 plan(JSON): timetable(주간 교과시간·📌 고정) + slots(30분 플랜) + weekly(자기주도 학습 플랜)
+--   weekly = {"status": "draft"|"confirmed", "confirmed_at": "…",
+--             "cells": {"mon": {"09:00": {kind, subject, textbook, goal, qty, unit, memo}, …}, …},
+--             "links": {"math|마플수능기출": "<교재 병 id>"}}      -- v3: 칸·칸을 새로 만들지 않는다(JSON만 확장)
+--   → v3로 올려도 SQL을 다시 실행할 필요가 없습니다(기존 plan은 weekly가 없어도 빈 표로 열림).
 create table if not exists study_week_plans (
   id          text primary key default replace(gen_random_uuid()::text, '-', ''),
   student_id  text not null references study_students(id) on delete cascade,

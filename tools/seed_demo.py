@@ -23,10 +23,70 @@ sys.path.insert(0, str(ROOT))
 import bottles as bt                # noqa: E402
 import plan_service as ps           # noqa: E402
 import timetable as tt              # noqa: E402
+import weekly as wk                 # noqa: E402
 from storage import Store           # noqa: E402
 
 DEFAULT_DIR = ROOT / ".demo-data"
-TODAY = date(2026, 12, 11)
+TODAY = date(2026, 12, 14)          # 월요일 — 이번 주 2026-12-14
+
+# 자기주도 학습 플랜(엑셀형) — (시간칸, 과목, 목표량, 단위)
+WEEKLY_ROWS = {
+    "mon": [("09:00", "math", 30, "문항"), ("10:00", "english", 40, "단어"),
+            ("11:00", "korean", 3, "지문"), ("13:00", "math", 20, "문항"),
+            ("22:00", "korean", 2, "지문")],
+    "tue": [("09:00", "math", 30, "문항"), ("10:00", "korean", 3, "지문"),
+            ("11:00", "english", 40, "단어"), ("13:00", "korean", 2, "지문"),
+            ("22:00", "english", 30, "단어")],
+    "wed": [("09:00", "korean", 3, "지문"), ("10:00", "math", 30, "문항"),
+            ("11:00", "english", 40, "단어"), ("14:00", "inquiry1", 10, "페이지"),
+            ("19:00", "inquiry2", 8, "페이지")],
+    "thu": [("09:00", "math", 30, "문항"), ("10:00", "english", 40, "단어"),
+            ("11:00", "korean", 3, "지문"), ("13:00", "math", 20, "문항"),
+            ("22:00", "korean", 2, "지문")],
+    "fri": [("09:00", "english", 40, "단어"), ("10:00", "korean", 3, "지문"),
+            ("11:00", "math", 30, "문항"), ("14:00", "inquiry1", 10, "페이지"),
+            ("19:00", "inquiry2", 8, "페이지")],
+    "sat": [("09:00", "math", 20, "문항"), ("10:00", "english", 30, "단어"),
+            ("11:00", "korean", 2, "지문")],
+}
+
+
+def _backdate(store: Store, bottles: list, day: date) -> None:
+    """데모용 — 방금 만든 병의 생성일을 '그 주'로 맞춘다(시험 시계와 실제 날짜 차이로
+    미실행 경고가 뜨지 않게). 로컬 SQLite 데모에서만 쓴다."""
+    if store.mode != "로컬 SQLite" or not bottles:
+        return
+    import sqlite3
+
+    with sqlite3.connect(store.db) as conn:
+        for bottle in bottles:
+            conn.execute("UPDATE study_bottles SET created_at=? WHERE id=?",
+                         (f"{day.isoformat()}T00:00:00", bottle["id"]))
+
+
+def demo_weekly(store: Store, student: dict, week: date, books: dict[str, str],
+                confirm: bool = True) -> dict:
+    """엑셀형 주간 플랜 채우기 — 목표량이 있는 교재는 병으로 연결한다."""
+    plan = store.get_plan_full(student["id"], week)
+    cells = plan["weekly"]["cells"]
+    for day, rows in WEEKLY_ROWS.items():
+        for row, subject, qty, unit in rows:
+            cells = wk.set_cell(cells, day, row, subject, books.get(subject, ""),
+                                f"{qty}{unit}", qty, unit)
+    weekly = dict(plan["weekly"])
+    weekly["cells"] = cells
+    if confirm:
+        result = wk.ensure_bottles(store, student["id"], cells, weekly.get("links"))
+        _backdate(store, result["created"], TODAY)
+        weekly.update({"status": wk.STATUS_CONFIRMED,
+                       "confirmed_at": "2026-12-13T21:40:00",
+                       "links": result["links"]})
+    else:
+        weekly["status"] = wk.STATUS_DRAFT
+        weekly["confirmed_at"] = ""
+    plan["weekly"] = weekly
+    store.save_plan(student["id"], week, plan)
+    return plan
 
 
 def demo_plan(week: date, pin: bool = True) -> dict:
@@ -127,6 +187,11 @@ def seed(data_dir: str) -> Store:
                        start_deadline="09:00", start_late=True, start_late_min=20,
                        closed_at="23:05", close_deadline="22:50", close_late=True,
                        close_late_min=15, close_pct=75)
+    # 자기주도 학습 플랜(엑셀형) — 이번 주 확정 · 다음 주(2주차)는 비워 지난주 복사 화면을 보여 준다
+    demo_weekly(store, hong, week, {"math": "마플 수1", "english": "워드마스터",
+                                   "korean": "매3비", "inquiry1": "완자 통합사회",
+                                   "inquiry2": "완자 통합과학"}, confirm=True)
+    store.save_plan(hong["id"], week + timedelta(days=7), ps.default_plan())
 
     # ── 김인재: 교재 4개(1권 완독), 월~금 정시 5일 연속 ──
     kim = students["김인재"]
@@ -151,6 +216,10 @@ def seed(data_dir: str) -> Store:
                            closed_at="22:35" if day == TODAY else "22:40",
                            close_deadline="22:50", close_late=False, close_late_min=0,
                            close_pct=95 if day == TODAY else 88, close_memo=memo)
+    demo_weekly(store, kim, week, {"math": "수학의 정석", "english": "EBS 리딩",
+                                   "korean": "매3문",
+                                   "inquiry1": "EBS 수능기출 코어 통합사회",
+                                   "inquiry2": "자이스토리 통합과학"}, confirm=True)
 
     # ── 이하늘: 교재 2개, 수·목 정시 2일 연속(오늘은 아직 시작 전) ──
     haneul = students["이하늘"]
@@ -168,6 +237,10 @@ def seed(data_dir: str) -> Store:
                            close_pct=82,
                            close_memo=("통합사회 2단원 개념 정리 못함 — 오늘 아침 20분"
                                        if day == TODAY - timedelta(days=1) else ""))
+    demo_weekly(store, haneul, week, {"math": "기출의 미래", "english": "워드마스터 수능2000",
+                                     "korean": "마더텅 수능기출",
+                                     "inquiry1": "EBS 수능기출 코어 통합사회",
+                                     "inquiry2": "자이스토리 통합과학"}, confirm=True)
 
     # 기본 시간표 저장(예전 화면 호환)
     for student in students.values():

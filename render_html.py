@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
+import brand
 import planner
 import plan_service as ps
 import timetable as tt
+import weekly as wk
 from bottle import esc
 
 ROW_SPECS = (
@@ -25,9 +27,10 @@ ROW_SPECS = (
 
 def hero(title: str, subtitle: str = "", right: str = "") -> str:
     return (
-        f"<div class='hero'><div><div class='hero-kicker'>횡성인재육성관 고등부 · 9 to 10</div>"
+        f"<div class='hero'><div class='hero-logo'>{brand.hwangseong()}</div>"
+        f"<div class='hero-main'><div class='hero-kicker'>고등부 자기주도 학습 · 9 TO 10</div>"
         f"<h2>{esc(title)}</h2><div class='hero-sub'>{esc(subtitle)}</div></div>"
-        f"<div class='hero-right'>{right}</div></div>")
+        f"<div class='hero-right'>{right}<div class='hero-logo2'>{brand.daesung()}</div></div></div>")
 
 
 def _pct_text(value: Any, dash: str = "—") -> str:
@@ -316,3 +319,196 @@ def plan_minutes_bars(plan: Any, week: Any) -> str:
     days = [{"weekday": ps.day_label(d), "minutes": planner.day_summary(plan, d)["minutes"]}
             for d in ps.week_days(week)]
     return day_bars_html(days)
+
+
+# ── 자기주도 학습 플랜(엑셀형 주간표) ─────────────────────────────────
+def week_tag(week: Any, today: Any = None) -> str:
+    """'1주차 (이번 주)' / '2주차 (다음 주)' 처럼 주차를 붙인다."""
+    start = ps.week_start(week)
+    base = ps.week_start(today) if today else None
+    if start is None:
+        return ""
+    if base is None:
+        return ps.week_label(start)
+    diff = round((start - base).days / 7)
+    if diff == 0:
+        return "1주차 (이번 주)"
+    if diff == 1:
+        return "2주차 (다음 주)"
+    if diff > 1:
+        return f"{diff + 1}주차"
+    return f"{ps.week_label(start)} (지난 주)"
+
+
+def _wk_cell_html(cell: Mapping | None, subject_colors: Mapping) -> tuple[str, str]:
+    """칸 하나 → (클래스, 안쪽 HTML)."""
+    if not cell:
+        return "wkc", ""
+    kind = cell.get("kind")
+    if kind == wk.KIND_MEAL:
+        return "wkc wkc-meal", esc(cell.get("textbook") or "식사")
+    if kind == wk.KIND_VOCA:
+        return "wkc wkc-voca", esc(cell.get("textbook") or wk.VOCA_TEXT)
+    if kind == wk.KIND_INJAE:
+        return "wkc wkc-injae", esc(cell.get("textbook") or wk.INJAE_TEXT)
+    subject = str(cell.get("subject") or "")
+    color = subject_colors.get(subject, "#475569")
+    label = ps.SUBJECT_LABELS.get(subject, "")
+    bits = []
+    if label:
+        bits.append(f"<b style='color:{esc(color)}'>{esc(label)}</b>")
+    if cell.get("textbook"):
+        bits.append(f"<span>{esc(cell['textbook'])}</span>")
+    if cell.get("goal"):
+        bits.append(f"<em>{esc(cell['goal'])}</em>")
+    return "wkc wkc-study", f"<div class='wkc-in'>{''.join(bits)}</div>"
+
+
+def weekly_grid_html(cells: Any, week: Any = None, today: Any = None,
+                     confirmed: bool = False, show_guide: bool = True) -> str:
+    """첨부 엑셀과 같은 모양의 주간 자기주도 학습표.
+
+    좌상단 횡성인재육성관 로고 · 하단 대성학력개발연구소 로고 · 오른쪽 '하루 권장 학습 시간'.
+    """
+    grid = wk.matrix(cells)
+    guide = {row: (title, sub, color) for row, title, sub, color in wk.DAILY_GUIDE_ROWS}
+    cols = 7 + (1 if show_guide else 0)
+    today_key = ps.day_key(today) if today else ""
+
+    head = "".join(
+        f"<th class='wk-day{' is-today' if day == today_key else ''}'>{esc(label)}</th>"
+        for day, label in zip(grid["days"], grid["header"]))
+    if show_guide:
+        head += "<th class='wk-guide-head'>하루 권장 학습 시간</th>"
+
+    body = []
+    for row in grid["rows"]:
+        tds = []
+        for cell in row["cells"]:
+            cls, inner = _wk_cell_html(cell, ps.SUBJECT_COLORS)
+            tds.append(f"<td class='{cls}'>{inner}</td>")
+        if show_guide:
+            item = guide.get(row["key"])
+            if item:
+                title, sub, color = item
+                sub_html = f"<small>{esc(sub)}</small>" if sub else ""
+                tds.append(f"<td class='wk-guide g-{esc(color)}'>{esc(title)}{sub_html}</td>")
+            else:
+                tds.append("<td class='wk-guide'></td>")
+        body.append(f"<tr><th class='wk-time'>{esc(row['label'])}</th>{''.join(tds)}</tr>")
+
+    range_text = ps.week_label(week) if week else ""
+    tag = week_tag(week, today) if week else ""
+    state = ("<span class='wk-badge on'>확정</span>" if confirmed
+             else "<span class='wk-badge'>작성 중</span>")
+    legend = "".join(
+        f"<span class='lg2'><i style='background:{esc(color)}'></i>{esc(label)}</span>"
+        for sid, label, color in ps.SUBJECTS)
+    logo_top = brand.hwangseong()
+    logo_bottom = brand.daesung()
+    return (
+        f"<div class='wk'><div class='wk-top'><div class='wk-title'>"
+        f"<div class='wk-logo'>{logo_top}</div>"
+        f"<div class='wk-h1'>자기주도 학습 플랜</div></div>"
+        f"<div class='wk-meta'>{state}<b>{esc(range_text)}</b>"
+        f"{('<span>' + esc(tag) + '</span>') if tag else ''}</div></div>"
+        f"<div class='wk-scroll'><table class='wk-table'><colgroup>"
+        f"<col class='wk-c-time'>{'<col class=wk-c-day>' * 7}"
+        f"{'<col class=wk-c-guide>' if show_guide else ''}</colgroup>"
+        f"<thead><tr><th class='wk-time-head'>시간</th>{head}</tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table></div>"
+        f"<div class='wk-legend'>{legend}"
+        f"<span class='lg2'><i class='i-fixed'></i>고정 칸(VOCA·점심·저녁·인재관)</span></div>"
+        f"<div class='wk-bottom'>{logo_bottom}</div></div>")
+
+
+def weekly_summary_html(cells: Any) -> str:
+    """주간 합계 — 표 아래 한 줄 지표(휴대폰에서도 짧게)."""
+    summary = wk.summary(cells)
+    boxes = [("계획한 시간", ps.minutes_label(summary["minutes"])),
+             ("채운 칸", f"{summary['custom_count']}칸"),
+             ("계획한 날", f"{summary['planned_days']}/7일"),
+             ("목표 교재", f"{len(summary['goal_bottles'])}권")]
+    head = "".join(f"<div class='ws-box'><span>{esc(label)}</span><b>{esc(value)}</b></div>"
+                   for label, value in boxes)
+    subject = "".join(
+        f"<div class='ws-sub' style='border-color:{esc(ps.SUBJECT_COLORS.get(sid, '#334155'))}'>"
+        f"<span>{esc(ps.SUBJECT_LABELS[sid])}</span><b>{esc(ps.minutes_label(minutes))}</b></div>"
+        for sid, minutes in summary["per_subject"].items() if minutes)
+    return (f"<div class='ws'><div class='ws-row'>{head}</div>"
+            f"{('<div class=\'ws-subs\'>' + subject + '</div>') if subject else ''}</div>")
+
+
+def today_plan_html(cells: Any, day_key_value: str, closed_reason: str = "",
+                    confirmed: bool = True) -> str:
+    """오늘 화면 — 오늘 계획(엑셀 표에서 오늘 열만)."""
+    rows = wk.day_cells(cells, day_key_value)
+    if closed_reason:
+        return status_banner_html("오늘은 휴관입니다", f"{closed_reason} · 인재관 수업·자습이 없습니다",
+                                  "late")
+    if not rows:
+        return ("<div class='empty-note'>오늘 계획이 비어 있습니다. '주간 학습플랜' 탭에서 "
+                "오늘 칸을 채우고 [주간 계획 확정]을 눌러 주세요.</div>")
+    body = []
+    for item in rows:
+        cell = item["cell"]
+        if cell.get("kind") == wk.KIND_MEAL:
+            continue
+        label = ps.SUBJECT_LABELS.get(str(cell.get("subject") or ""), "") or "고정"
+        color = ps.SUBJECT_COLORS.get(str(cell.get("subject") or ""), "#475569")
+        book = esc(cell.get("textbook") or "")
+        goal = esc(cell.get("goal") or "")
+        body.append(
+            f"<div class='tp-row'><div class='tp-time'>{esc(item['label'])}</div>"
+            f"<div class='tp-main' style='border-left-color:{esc(color)}'>"
+            f"<b style='color:{esc(color)}'>{esc(label)}</b>"
+            f"{('<span>' + book + '</span>') if book else ''}"
+            f"{('<em>' + goal + '</em>') if goal else ''}</div></div>")
+    if not body:
+        return "<div class='empty-note'>오늘은 고정 칸(식사 등)만 있습니다.</div>"
+    summary = wk.summary(cells)
+    day_minutes = summary["per_day"].get(day_key_value, 0)
+    note = "" if confirmed else "<div class='tp-note'>아직 [주간 계획 확정] 전입니다 — 확정하면 교과 병이 열립니다.</div>"
+    return (f"<div class='tp'><div class='tp-list'>{''.join(body)}</div>"
+            f"<div class='tp-sum'>오늘 계획 <b>{ps.minutes_label(day_minutes)}</b></div>{note}</div>")
+
+
+def self_study_reference_html() -> str:
+    """참고 카드 — 자기주도 학습표(기본 권장 시간표 틀)."""
+    rows = "".join(f"<tr><th>{esc(a)}</th><td>{esc(b)}</td></tr>"
+                   for a, b in wk.base_timetable_lines())
+    return (f"<div class='ref-card'><table class='ref-table'>{rows}</table>"
+            f"<div class='ref-note'>표의 노란 칸(인재관)과 점심·저녁·VOCA는 고정입니다. "
+            f"나머지 칸에 내 교과·교재·목표량을 적으세요.</div></div>")
+
+
+def recommended_books_html(subject: str = "") -> str:
+    """참고 카드 — 추천 교재(과목별). subject를 주면 그 과목만."""
+    keys = [subject] if subject in wk.RECOMMENDED else list(wk.RECOMMENDED)
+    blocks = []
+    for sid in keys:
+        item = wk.RECOMMENDED[sid]
+        color = ps.SUBJECT_COLORS.get(sid, "#334155")
+        books = "".join(f"<span class='book-chip'>{esc(b)}</span>" for b in item["books"])
+        name = ps.SUBJECT_LABELS.get(sid, sid)
+        scope = f"<small>{esc(item['scope'])}</small>" if item.get("scope") else ""
+        blocks.append(f"<div class='book-group'><div class='book-head' "
+                      f"style='border-left-color:{esc(color)}'><b style='color:{esc(color)}'>"
+                      f"{esc(name)}</b>{scope}</div><div class='book-chips'>{books}</div></div>")
+    return f"<div class='ref-card'>{''.join(blocks)}</div>"
+
+
+def tips_html() -> str:
+    """참고 카드 — 학습플랜 작성의 팁 6가지(첨부 사진 원문)."""
+    items = "".join(f"<li><span class='tip-no'>{i}</span>{esc(text)}</li>"
+                    for i, text in enumerate(wk.TIPS, start=1))
+    return (f"<div class='ref-card'><div class='ref-h'>💡 학습플랜 작성의 팁</div>"
+            f"<ol class='tip-list'>{items}</ol></div>")
+
+
+def daily_guide_html() -> str:
+    """참고 카드 — 하루 권장 학습 시간(첨부 사진 원문)."""
+    rows = "".join(
+        f"<tr><td><span class='guide-chip g-{esc(color)}'>{esc(title)}</span></td>"
+        f"<td>{esc(sub)}</td></tr>" for title, sub, color in wk.DAILY_GUIDE)
+    return f"<div class='ref-card'><table class='ref-table guide'>{rows}</table></div>"

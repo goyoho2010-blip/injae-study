@@ -1,4 +1,4 @@
-"""학생 화면 v2 — 오늘(시작/마감·교재 병·지각·연속 정시/복습 메모)·주간 30분 플랜·월간 플래너·정규 시간표·교재 병.
+"""학생 화면 v3 — 자기주도 학습 플랜(엑셀형)·오늘(학습 시작/마감·교과 병·지각)·주간 30분 플랜·월간·정규 시간표·교재 병.
 
 학생은 자기 것만 본다: 모든 조회·저장은 세션의 student_id로만 한다(다른 학생 id는 만들지 않는다).
 """
@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 
+import pandas as pd
 import streamlit as st
 
 import access_gate as gate
 import bottle as btl
 import bottles as bt
+import brand
 import calendar_kr
 import clock
 import day_picker
@@ -19,14 +21,18 @@ import plan_service as ps
 import planner
 import render_html as rh
 import timetable as tt
+import weekly as wk
 from phone_utils import only_last4
 
 WEEK_ANCHOR = "study_week_anchor"
+PLAN_ANCHOR = "study_plan_anchor"
 TT_WEEK_ANCHOR = "study_timetable_week_anchor"
 MONTH_ANCHOR = "study_month_anchor"
 SELECTED_DAY = "study_selected_day"
 PREV_LEVELS = "study_prev_levels"
-TABS = ["오늘", "주간 30분 플랜", "월간 플래너", "정규 시간표", "교재 병"]
+START_MODAL = "study_start_modal"
+CLOSE_MODAL = "study_close_modal"
+TABS = ["오늘", "주간 학습플랜", "주간 30분 플랜", "월간 플래너", "정규 시간표", "교재 병"]
 
 
 # ── 공통 ─────────────────────────────────────────────────────────────
@@ -138,7 +144,7 @@ def _start_card(store, student: dict, settings: dict, session: dict | None, toda
             st.metric("오늘 시작", session["started_at"], delta=late_note,
                       delta_color="inverse" if session.get("start_late") else "normal")
         else:
-            if st.button("▶ 오늘 시작", key="today_start", type="primary", width="stretch"):
+            if st.button("▶ 학습 시작", key="today_start", type="primary", width="stretch"):
                 moment = clock.now()
                 notice = bt.start_notice(moment, settings)
                 store.save_session(
@@ -146,6 +152,7 @@ def _start_card(store, student: dict, settings: dict, session: dict | None, toda
                     start_deadline=settings["start_time"], start_late=notice["late"],
                     start_late_min=notice["minutes"])
                 st.session_state.pop(PREV_LEVELS, None)
+                st.session_state[START_MODAL] = True
                 st.rerun()
     with cols[1]:
         st.caption("마감은 아래 '오늘 마감 정산'에서 합니다.")
@@ -163,6 +170,134 @@ def _start_card(store, student: dict, settings: dict, session: dict | None, toda
                 "late"), unsafe_allow_html=True)
         for notice in bt.session_notices(session):
             st.markdown(rh.notice_html(notice), unsafe_allow_html=True)
+
+
+# ── 오늘의 자기주도 학습 · 학습 시작/마감 팝업 ───────────────────────
+def _closed_reason(plan: dict, today: date) -> str:
+    info = tt.day_info(plan, today)
+    return info["reason"] if info["closed"] else ""
+
+
+def _plan_goal_bottles(plan: dict, today: date, logs: list[dict]) -> list[dict]:
+    """오늘 계획의 교과·교재 병 — 목표량으로 가득 찬 병(마감 차감만큼 줄어든다)."""
+    weekly_plan = plan["weekly"]
+    links = weekly_plan.get("links") or {}
+    items = []
+    for goal in wk.day_goals(weekly_plan["cells"], ps.day_key(today)):
+        bottle_id = str(links.get(goal["link"]) or "")
+        done = sum(max(0, int(row.get("amount") or 0)) for row in logs or []
+                   if bottle_id and str(row.get("bottle_id")) == bottle_id)
+        total = max(1, int(goal["qty"]))
+        done = min(done, total)
+        remaining = max(0, total - done)
+        items.append({
+            "id": f"day-{goal['link']}", "label": ps.SUBJECT_LABELS.get(goal["subject"], ""),
+            "textbook": goal["textbook"], "remaining": remaining, "total": total,
+            "deducted": done, "unit": goal["unit"], "level": remaining / total,
+            "color": ps.SUBJECT_COLORS.get(goal["subject"], "#4f83ff"),
+            "status": {"kind": "done" if remaining == 0 else "ok",
+                       "label": ("오늘 목표 달성" if remaining == 0
+                                 else f"오늘 목표 {total}{goal['unit']}")},
+            "completed_at": "", "days": goal["days"], "bottle_id": bottle_id,
+        })
+    return items
+
+
+def _today_study_section(store, student: dict, plan: dict, today: date) -> None:
+    """오늘 계획(엑셀 표의 오늘 열) + 교과 병(목표량 100%) — 확정된 계획만 병을 연다."""
+    weekly_plan = plan["weekly"]
+    confirmed = weekly_plan["status"] == wk.STATUS_CONFIRMED
+    reason = _closed_reason(plan, today)
+    st.markdown("<div class='section-title'>오늘의 자기주도 학습</div>", unsafe_allow_html=True)
+    st.markdown(rh.today_plan_html(weekly_plan["cells"], ps.day_key(today),
+                                  closed_reason=reason, confirmed=confirmed),
+                unsafe_allow_html=True)
+    if reason:
+        return
+    if not confirmed:
+        st.markdown(rh.status_banner_html(
+            "이번 주 계획이 아직 확정되지 않았습니다",
+            "'주간 학습플랜' 탭에서 표를 채우고 [주간 계획 확정]을 누르면 교과 병이 열립니다",
+            "info"), unsafe_allow_html=True)
+        return
+    logs = store.list_bottle_logs(student["id"], today, today)
+    items = _plan_goal_bottles(plan, today, logs)
+    if not items:
+        st.caption("오늘 계획에 목표량이 있는 교재가 없습니다 — 계획에 목표량(문항·페이지 등)을 넣으면 "
+                   "교과 병이 목표량만큼 가득 찹니다.")
+        return
+    st.markdown(f"<div class='hint'>오늘 계획한 교재 병 {len(items)}개 — 목표량만큼 가득 찬 상태입니다. "
+                f"마감에서 오늘 한 만큼 적으면 그만큼 줄어듭니다.</div>", unsafe_allow_html=True)
+    st.markdown(btl.bottles_html(items), unsafe_allow_html=True)
+    st.caption("계획을 고치면 '주간 학습플랜' 탭에서 다시 확정해 주세요.")
+
+
+@st.dialog("학습 시작 확인", width="large")
+def _start_dialog(session: dict, plan: dict, today: date) -> None:
+    """[학습 시작] 직후 팝업 — 지금 시각·정시/지각·오늘 계획 요약."""
+    st.markdown(_start_popup_html(session, plan, today), unsafe_allow_html=True)
+    if st.button("확인 — 학습 시작", type="primary", width="stretch", key="start_modal_ok"):
+        st.session_state.pop(START_MODAL, None)
+        st.rerun()
+
+
+def _start_popup_html(session: dict, plan: dict, today: date) -> str:
+    moment = clock.now()
+    weekly_plan = plan["weekly"]
+    goals = wk.day_goals(weekly_plan["cells"], ps.day_key(today))
+    head = (f"<div class='dlg-time'>지금 <b>{ps.format_time(moment.hour * 60 + moment.minute)}</b>"
+            f" · {today.month}월 {today.day}일 ({ps.day_label(today)}요일)</div>")
+    notices = "".join(rh.notice_html(n) for n in bt.session_notices(session))
+    table = rh.today_plan_html(weekly_plan["cells"], ps.day_key(today),
+                               closed_reason=_closed_reason(plan, today),
+                               confirmed=weekly_plan["status"] == wk.STATUS_CONFIRMED)
+    if goals:
+        goal_text = " · ".join(f"{ps.SUBJECT_LABELS.get(g['subject'], '')} {g['textbook']} "
+                               f"{g['qty']}{g['unit']}" for g in goals)
+        tail = f"<div class='hint'>오늘 목표 — {btl.esc(goal_text)}</div>"
+    else:
+        tail = ("<div class='hint'>오늘 계획에 목표량이 적힌 교재가 없습니다 — "
+                "'주간 학습플랜'에서 먼저 채워 보세요.</div>")
+    return (head + notices + table + tail
+            + "<div class='dlg-note'>마감 때 오늘 한 만큼 적으면 교과 병에서 차감 정산됩니다.</div>")
+
+
+@st.dialog("학습 마감 완료", width="large")
+def _close_dialog(summary: dict) -> None:
+    """[학습 마감] 뒤 팝업 — 마감 시각·지각·차감 정산을 한 번 더 보여 준다."""
+    st.markdown(_close_popup_html(summary), unsafe_allow_html=True)
+    if st.button("확인", type="primary", width="stretch", key="close_modal_ok"):
+        st.session_state.pop(CLOSE_MODAL, None)
+        st.rerun()
+
+
+def _close_popup_html(summary: dict) -> str:
+    head = rh.notice_html(summary["notice"])
+    body = (f"<div class='dlg-time'>완성도 <b>{summary['pct']}%</b> · 차감 <b>{summary['count']}건</b>"
+            f" · 합계 <b>{summary['total']}</b></div>")
+    rows = ""
+    if summary.get("rows"):
+        rows = "<div class='hint'>" + " · ".join(
+            f"{btl.esc(name)} −{amount}" for name, amount in summary["rows"]) + "</div>"
+    memo = (rh.status_banner_html("📝 내일 볼 1줄 메모", summary["memo"], "info")
+            if summary.get("memo") else "")
+    tail = "<div class='dlg-note'>잔량이 0이 된 교재는 🏆 트로피 선반으로 옮겨갑니다.</div>"
+    return head + body + rows + memo + tail
+
+
+def _open_popup(dialog_fn, html: str, flag: str, key: str, title: str, *args) -> None:
+    """팝업을 띄운다 — 대화상자를 못 여는 환경(시험 도구 등)은 같은 내용을 카드로 보여 준다."""
+    try:
+        dialog_fn(*args)
+        return
+    except Exception:  # noqa: BLE001 - 이미 다른 대화상자가 열린 경우·시험 도구
+        pass
+    st.markdown(f"<div class='popup-card'><div class='popup-h'>{btl.esc(title)}</div>{html}</div>",
+                unsafe_allow_html=True)
+    st.caption("확인을 누르면 팝업이 닫힙니다.")
+    if st.button("확인 — 닫기", type="primary", width="stretch", key=key):
+        st.session_state.pop(flag, None)
+        st.rerun()
 
 
 def _today_plan_card(store, student: dict, plan: dict, today: date) -> None:
@@ -259,10 +394,14 @@ def _close_card(store, student: dict, rows: list[dict], settings: dict, session:
         now = clock.now()
         notice = bt.close_notice(now, settings)
         count = 0
+        deducted: list[tuple[str, int]] = []
+        by_id = {b["id"]: b for b in rows}
         for bottle_id, amount in amounts.items():
             if amount and amount > 0:
                 store.add_bottle_log(student["id"], bottle_id, today, amount, "마감 정산")
                 count += 1
+                bottle = by_id.get(bottle_id) or {}
+                deducted.append((f"{bottle.get('textbook') or '교재'}", int(amount)))
         store.save_session(
             student["id"], today,
             closed_at=ps.format_time(now.hour * 60 + now.minute),
@@ -270,6 +409,10 @@ def _close_card(store, student: dict, rows: list[dict], settings: dict, session:
             close_late_min=notice["minutes"], close_pct=int(pct),
             close_memo=str(memo or "").strip())
         st.session_state.pop(PREV_LEVELS, None)
+        st.session_state[CLOSE_MODAL] = {
+            "notice": notice, "pct": int(pct), "count": count,
+            "total": sum(amount for _, amount in deducted), "rows": deducted,
+            "memo": str(memo or "").strip()}
         if count:
             _flash(f"{count}개 교재 병에서 차감 정산했습니다.")
         elif str(memo or "").strip():
@@ -339,6 +482,12 @@ def _tab_today(store, student: dict, settings: dict, today: date) -> None:
 
     _start_card(store, student, settings, session, today)
 
+    if st.session_state.get(START_MODAL):
+        _open_popup(_start_dialog, _start_popup_html(session, plan, today), START_MODAL,
+                    "start_popup_ok", "▶ 학습 시작 확인", session, plan, today)
+
+    _today_study_section(store, student, plan, today)
+
     rows = _bottles(store, student, settings, today)
     active = bt.in_progress(rows)
     opened = bool(session and session.get("started_at"))
@@ -389,6 +538,11 @@ def _tab_today(store, student: dict, settings: dict, today: date) -> None:
 
     _today_plan_card(store, student, plan, today)
     _close_card(store, student, rows, settings, session, today)
+
+    close_summary = st.session_state.get(CLOSE_MODAL)
+    if close_summary:
+        _open_popup(_close_dialog, _close_popup_html(close_summary), CLOSE_MODAL,
+                    "close_popup_ok", "■ 학습 마감 완료", close_summary)
 
     with st.expander("기준 시각 설정 (시작·마감)"):
         st.caption("하루 시작/마감 지각을 판정하는 기준 시각입니다. 원장님과 상의해 정하세요.")
@@ -491,6 +645,214 @@ def _slot_add_form(store, student: dict, plan: dict, day: date, key: str) -> Non
             st.rerun()
         except ValueError as exc:
             st.error(str(exc))
+
+
+# ── 주간 학습플랜(엑셀형) ────────────────────────────────────────────
+def _save_weekly_cells(store, student: dict, week: date, plan: dict, cells: dict,
+                       status: str | None = None) -> None:
+    """이번 주 plan의 weekly 칸만 바꿔 저장한다(상태·병 연결은 그대로)."""
+    weekly_plan = dict(plan["weekly"])
+    weekly_plan["cells"] = cells
+    if status == wk.STATUS_DRAFT:
+        weekly_plan["status"] = wk.STATUS_DRAFT
+        weekly_plan["confirmed_at"] = ""
+    plan["weekly"] = weekly_plan
+    store.save_plan(student["id"], ps.week_start(week), plan)
+
+
+def _weekly_cell_form(store, student: dict, week: date, plan: dict, cells: dict,
+                      key_week: str) -> None:
+    with st.expander("✏️ 칸 채우기 — 요일·시간·과목·교재·목표량",
+                     expanded=not wk.has_custom(cells)):
+        st.caption("표의 한 칸을 골라 과목·교재·목표량을 넣습니다. 고정 칸(VOCA·점심·저녁·인재관)은 넣을 수 없습니다.")
+        with st.form(f"wk_cell_{key_week}"):
+            c1, c2 = st.columns(2)
+            day = c1.selectbox("요일", list(wk.DAY_KEYS),
+                               format_func=lambda d: f"{ps.DAY_KEY_TO_LABEL[d]}요일",
+                               key=f"wkc_day_{key_week}")
+            row = c2.selectbox("시간", list(wk.ROW_KEYS),
+                               format_func=lambda r: wk.ROW_BY_KEY[r]["label"],
+                               key=f"wkc_row_{key_week}")
+            c3, c4 = st.columns(2)
+            subject = c3.selectbox("과목", list(ps.SUBJECT_IDS),
+                                   format_func=lambda s: ps.SUBJECT_LABELS[s],
+                                   key=f"wkc_subject_{key_week}")
+            books = list(wk.books_for(subject)) + [wk.OTHER_BOOK]
+            book = c4.selectbox("추천 교재", books, key=f"wkc_book_{key_week}")
+            manual = st.text_input("교재 직접 입력 (추천 목록에 없을 때)",
+                                   key=f"wkc_manual_{key_week}", placeholder="예: 마플 수능기출")
+            c5, c6 = st.columns(2)
+            qty = c5.number_input("목표량", min_value=1, max_value=2000, value=30, step=5,
+                                  key=f"wkc_qty_{key_week}")
+            unit = c6.selectbox("단위", list(ps.UNITS), key=f"wkc_unit_{key_week}")
+            submitted = st.form_submit_button("이 칸에 넣기", type="primary", width="stretch")
+        if submitted:
+            name = manual.strip() or ("" if book == wk.OTHER_BOOK else book)
+            if not name:
+                st.error("교재를 고르거나 '교재 직접 입력'에 적어 주세요.")
+            else:
+                goal = f"{int(qty)}{unit}"
+                try:
+                    new_cells = wk.set_cell(cells, day, row, subject, name, goal, int(qty), unit)
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    _save_weekly_cells(store, student, week, plan, new_cells)
+                    _flash(f"{ps.DAY_KEY_TO_LABEL[day]}요일 {wk.ROW_BY_KEY[row]['label']} 칸에 "
+                           f"{ps.SUBJECT_LABELS[subject]} · {name} · {goal}을 넣었습니다.")
+                    st.rerun()
+
+        with st.form(f"wk_clear_{key_week}"):
+            d1, d2 = st.columns(2)
+            clear_day = d1.selectbox("비울 칸 — 요일", list(wk.DAY_KEYS),
+                                     format_func=lambda d: f"{ps.DAY_KEY_TO_LABEL[d]}요일",
+                                     key=f"wkx_day_{key_week}")
+            clear_row = d2.selectbox("비울 칸 — 시간", list(wk.ROW_KEYS),
+                                     format_func=lambda r: wk.ROW_BY_KEY[r]["label"],
+                                     key=f"wkx_row_{key_week}")
+            cleared = st.form_submit_button("이 칸 비우기", width="stretch")
+        if cleared:
+            try:
+                new_cells = wk.clear_cell(cells, clear_day, clear_row)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                _save_weekly_cells(store, student, week, plan, new_cells)
+                _flash("칸을 비웠습니다.")
+                st.rerun()
+
+
+def _weekly_grid_edit(store, student: dict, week: date, plan: dict, cells: dict,
+                      key_week: str) -> None:
+    grid = wk.matrix(cells)
+    frame = pd.DataFrame(
+        {label: [row["texts"][i] for row in grid["rows"]]
+         for i, label in enumerate(grid["header"])},
+        index=[row["label"] for row in grid["rows"]])
+    with st.expander("⌨️ 표에서 직접 고치기 (엑셀처럼 입력)"):
+        st.caption("'과목 · 교재 · 목표량' 순서로 적으세요. 예: `수학 · 마플수능기출 · 30문항`. "
+                   "빈칸으로 지우면 그 칸이 비워집니다. 고정 칸은 그대로 유지됩니다.")
+        with st.form(f"wk_edit_{key_week}"):
+            edited = st.data_editor(
+                frame, key=f"wk_editor_{key_week}", num_rows="fixed",
+                height=min(len(frame) * 35 + 40, 720), width="stretch",
+                column_config={label: st.column_config.TextColumn(label, width="small")
+                               for label in grid["header"]})
+            saved = st.form_submit_button("표 편집 저장", width="stretch")
+        if saved:
+            texts = []
+            for row in edited.values.tolist():
+                texts.append(["" if value is None or (isinstance(value, float) and pd.isna(value))
+                              else str(value).strip() for value in row])
+            new_cells, fixed_changed = wk.apply_matrix(cells, texts)
+            _save_weekly_cells(store, student, week, plan, new_cells)
+            if fixed_changed:
+                st.warning("고정 칸은 바꿀 수 없어 그대로 두었습니다: " + ", ".join(fixed_changed[:6]))
+            _flash("표를 저장했습니다.")
+            st.rerun()
+
+
+def _weekly_confirm_area(store, student: dict, week: date, plan: dict, cells: dict,
+                         confirmed: bool, prev_ready: bool, prev_cells: dict,
+                         copied: bool, key_week: str) -> None:
+    weekly_plan = plan["weekly"]
+    if confirmed:
+        st.markdown(rh.status_banner_html(
+            "✅ 이번 주 계획이 확정되었습니다",
+            f"확정 {weekly_plan.get('confirmed_at', '')[:16].replace('T', ' ')} · 교재 병 "
+            f"{len(weekly_plan.get('links') or {})}개 연결 · 마감에서 차감 정산됩니다", "ok"),
+            unsafe_allow_html=True)
+        c1, c2 = st.columns(2)
+        if c1.button("✏️ 확정 취소하고 다시 고치기", key=f"wk_unconfirm_{key_week}",
+                     width="stretch"):
+            _save_weekly_cells(store, student, week, plan, cells, status=wk.STATUS_DRAFT)
+            _flash("확정을 풀었습니다. 고친 뒤 다시 [주간 계획 확정]을 눌러 주세요.")
+            st.rerun()
+        if prev_ready and c2.button("지난주 계획 보기", key=f"wk_prev_{key_week}", width="stretch"):
+            st.session_state[f"wk_show_prev_{key_week}"] = True
+        return
+
+    c1, c2 = st.columns([1.7, 1])
+    if c1.button("✅ 주간 계획 확정 — 교과 병 열기", type="primary", key=f"wk_confirm_{key_week}",
+                 width="stretch"):
+        if not wk.has_custom(cells):
+            st.error("확정할 칸이 없습니다. 먼저 요일·시간 칸에 과목·교재·목표량을 넣어 주세요.")
+        else:
+            result = wk.ensure_bottles(store, student["id"], cells, weekly_plan.get("links"))
+            saved = {"status": wk.STATUS_CONFIRMED,
+                     "confirmed_at": clock.now().isoformat(timespec="seconds"),
+                     "cells": cells, "links": result["links"]}
+            plan["weekly"] = saved
+            store.save_plan(student["id"], ps.week_start(week), plan)
+            message = "주간 계획을 확정했습니다."
+            if result["created"]:
+                message += (" 교재 병 " + str(len(result["created"])) + "개를 새로 만들었습니다: "
+                            + ", ".join(b["textbook"] for b in result["created"][:4]) + ".")
+            if result["reused"]:
+                message += f" 이미 있는 병 {len(result['reused'])}개에 이어 붙였습니다."
+            message += " 이제 오늘 화면에서 교과 병이 목표량만큼 가득 찹니다."
+            _flash(message)
+            st.rerun()
+    if prev_ready and not copied:
+        if c2.button("지난주 계획 불러오기", key=f"wk_load_{key_week}", width="stretch"):
+            _save_weekly_cells(store, student, week, plan, prev_cells)
+            _flash("지난주 계획을 그대로 불러왔습니다. 고칠 칸만 고치고 확정하세요.")
+            st.rerun()
+    st.caption("확정하면 표의 (과목·교재)마다 주간 목표량 합계로 교재 병이 만들어집니다(이미 있으면 이어 씀). "
+               "그래서 오늘 화면의 교과 병이 목표량 100%로 차 있고, 학습 마감에서 차감 정산됩니다.")
+
+
+def _tab_weekly_plan(store, student: dict, today: date) -> None:
+    week = day_picker.week_picker(PLAN_ANCHOR, _week(store, student, PLAN_ANCHOR), key="plan_week")
+    plan = store.get_plan_full(student["id"], week)
+    weekly_plan = plan["weekly"]
+    confirmed = weekly_plan["status"] == wk.STATUS_CONFIRMED
+    prev_plan = store.get_plan_full(student["id"], week - timedelta(days=7))
+    prev_weekly = prev_plan["weekly"]
+    prev_ready = (prev_weekly["status"] == wk.STATUS_CONFIRMED and wk.has_custom(prev_weekly["cells"]))
+    cells = weekly_plan["cells"]
+    copied = False
+    if not confirmed and not wk.has_custom(cells) and prev_ready:
+        cells = prev_weekly["cells"]
+        copied = True
+    key_week = ps.date_key(week)
+
+    st.markdown(f"<div class='section-title'>자기주도 학습 플랜 — {btl.esc(rh.week_tag(week, today))}</div>",
+                unsafe_allow_html=True)
+    st.caption("첨부한 엑셀 표와 같은 모양으로 주간 계획을 세웁니다. 칸을 채우고 [주간 계획 확정]을 누르면 "
+               "교과·교재 병이 목표량만큼 가득 차고, 학습 마감에서 차감 정산됩니다. "
+               "표가 넓으면 좌우로 넘겨서 보세요.")
+    if copied:
+        st.markdown(rh.status_banner_html(
+            "지난주 계획표를 그대로 불러왔습니다",
+            f"{ps.week_label(week - timedelta(days=7))}에 확정한 계획입니다. 고칠 칸·교재·시간만 고치고 "
+            "[주간 계획 확정]을 누르세요", "info"), unsafe_allow_html=True)
+
+    left, right = st.columns([2.25, 1], gap="medium")
+    with left:
+        st.markdown(rh.weekly_grid_html(cells, week, today, confirmed), unsafe_allow_html=True)
+        st.markdown(rh.weekly_summary_html(cells), unsafe_allow_html=True)
+        _weekly_cell_form(store, student, week, plan, cells, key_week)
+        _weekly_grid_edit(store, student, week, plan, cells, key_week)
+        _weekly_confirm_area(store, student, week, plan, cells, confirmed, prev_ready,
+                             prev_weekly["cells"], copied, key_week)
+        if st.session_state.get(f"wk_show_prev_{key_week}") and prev_ready:
+            st.markdown(f"<div class='section-title'>지난주({ps.week_label(week - timedelta(days=7))}) 확정 계획</div>",
+                        unsafe_allow_html=True)
+            st.markdown(rh.weekly_grid_html(prev_weekly["cells"], week - timedelta(days=7),
+                                            today, True), unsafe_allow_html=True)
+    with right:
+        st.markdown("<div class='section-title'>작성 참고 자료</div>", unsafe_allow_html=True)
+        ref = st.tabs(["학습표", "추천 교재", "작성 팁", "권장 시간"])
+        with ref[0]:
+            st.markdown(rh.self_study_reference_html(), unsafe_allow_html=True)
+        with ref[1]:
+            st.markdown(rh.recommended_books_html(), unsafe_allow_html=True)
+        with ref[2]:
+            st.markdown(rh.tips_html(), unsafe_allow_html=True)
+        with ref[3]:
+            st.markdown(rh.daily_guide_html(), unsafe_allow_html=True)
+        st.caption("교재는 '칸 채우기'의 추천 목록에서 고르거나 직접 입력할 수 있습니다.")
 
 
 def _tab_month(store, student: dict, today: date) -> None:
@@ -687,10 +1049,12 @@ def render(store, student: dict) -> None:
     with tabs[0]:
         _tab_today(store, student, settings, today)
     with tabs[1]:
-        _tab_week(store, student, today)
+        _tab_weekly_plan(store, student, today)
     with tabs[2]:
-        _tab_month(store, student, today)
+        _tab_week(store, student, today)
     with tabs[3]:
-        _tab_timetable(store, student, today)
+        _tab_month(store, student, today)
     with tabs[4]:
+        _tab_timetable(store, student, today)
+    with tabs[5]:
         _tab_bottles(store, student, settings, today)

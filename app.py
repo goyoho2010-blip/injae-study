@@ -1,7 +1,7 @@
-"""인재관 9to10 v2.2.1 — 횡성인재육성관 고등부 자습 관리 앱(독립 앱).
+"""인재관 9to10 v3.0 — 횡성인재육성관 고등부 자습 관리 앱(독립 앱).
 
 실행: streamlit run app.py
-학생: 기본 주소 → 이름 + 휴대폰 뒤 4자리 → 오늘 시작/마감·교재 병·30분 플랜·정규 시간표
+학생: 기본 주소 → 이름 + 휴대폰 뒤 4자리 → 주간 자기주도 학습 플랜(엑셀형)·오늘 학습 시작/마감·교과 병
 원장님·강사: `?mode=admin` 또는 화면 아래 '관리자 접속' → APP_PASSWORD → 조회 전용
 """
 
@@ -83,8 +83,8 @@ def _sidebar(store, student: dict | None, is_admin: bool) -> None:
             gate.logout()
             st.rerun()
         st.divider()
-        st.caption("9 to 10 v2.2.1 · 정규 09:00~22:50")
-        st.caption("오늘 채운 만큼 교재 병이 줄어듭니다.")
+        st.caption("9 to 10 v3.0 · 정규 09:00~22:50")
+        st.caption("자기주도 학습 플랜 → 교과 병 → 학습 마감.")
 
 
 if __name__ == "__main__":

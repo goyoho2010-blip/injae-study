@@ -93,8 +93,8 @@ def _student_data(store, student: dict, week: date, today: date) -> dict:
 
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
-                        "학생이 입력한 정규 시간표·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v2.2.1</span>"),
+                        "학생이 입력한 자기주도 학습 플랜(엑셀형)·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
+                        "<span style='color:#cbd5e1'>9 to 10 v3.0</span>"),
                 unsafe_allow_html=True)
     _show_flash()
     students = store.list_students(active_only=True)
@@ -226,6 +226,13 @@ def _detail(store, students) -> None:
                 delta=f"완독 {len(data['trophies'])}권", delta_color="off")
     st.caption(f"기준 시작 {settings['start_time']} · 기준 마감 {settings['close_time']} · "
                "학생이 설정한 값입니다.")
+
+    st.markdown("<div class='section-title'>자기주도 학습 플랜 (엑셀형)</div>", unsafe_allow_html=True)
+    weekly_plan = plan["weekly"]
+    st.caption("확정" if weekly_plan["status"] == "confirmed" else "아직 확정 전(학생이 작성 중)")
+    st.markdown(rh.weekly_grid_html(weekly_plan["cells"], week, today,
+                                    weekly_plan["status"] == "confirmed"),
+                unsafe_allow_html=True)
 
     st.markdown("<div class='section-title'>정규 시간표</div>", unsafe_allow_html=True)
     st.markdown(rh.regular_timetable_html(plan, week, today), unsafe_allow_html=True)
