@@ -209,11 +209,12 @@ def _today_study_section(store, student: dict, plan: dict, today: date) -> None:
     confirmed = weekly_plan["status"] == wk.STATUS_CONFIRMED
     reason = _closed_reason(plan, today)
     st.markdown("<div class='section-title'>오늘의 자기주도 학습</div>", unsafe_allow_html=True)
-    st.markdown(rh.today_plan_html(weekly_plan["cells"], ps.day_key(today),
-                                  closed_reason=reason, confirmed=confirmed),
-                unsafe_allow_html=True)
     if reason:
+        st.caption(f"{reason} · 오늘은 인재관 수업·자습이 없어 계획을 열지 않습니다.")
         return
+    st.markdown(rh.today_plan_html(weekly_plan["cells"], ps.day_key(today),
+                                   closed_reason=reason, confirmed=confirmed),
+                unsafe_allow_html=True)
     if not confirmed:
         st.markdown(rh.status_banner_html(
             "이번 주 계획이 아직 확정되지 않았습니다",
