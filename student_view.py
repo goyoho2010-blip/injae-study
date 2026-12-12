@@ -765,7 +765,7 @@ def _weekly_cell_fill(store, student: dict, week: date, plan: dict, cells: dict,
     day = c1.selectbox("요일", list(wk.DAY_KEYS),
                        format_func=lambda d: f"{ps.DAY_KEY_TO_LABEL[d]}요일",
                        key=f"fill_day_{key_week}")
-    row = c2.selectbox("시간", list(wk.ROW_KEYS),
+    row = c2.selectbox("시간", list(wk.ROW_KEYS), index=2,
                        format_func=lambda r: wk.ROW_BY_KEY[r]["label"],
                        key=f"fill_row_{key_week}")
     current = (cells.get(day) or {}).get(row)
@@ -795,15 +795,17 @@ def _weekly_cell_fill(store, student: dict, week: date, plan: dict, cells: dict,
             cols = st.columns(2)
             for offset, book in enumerate(books[start:start + 2]):
                 if cols[offset].button(book, key=f"fill_book_{key_week}_{start + offset}",
-                                       width="stretch"):
+                                       width="stretch", disabled=wk.is_fixed(day, row)):
                     _fill_cell(store, student, week, plan, cells, day, row, subject, book,
                                int(qty), unit)
     manual = st.text_input("교재 직접 입력 (추천 목록에 없을 때)", key=f"fill_manual_{key_week}",
                            placeholder="예: 마플 수능기출 30문항")
     c5, c6 = st.columns(2)
-    if c5.button("이 칸에 넣기", key=f"fill_apply_{key_week}", type="primary", width="stretch"):
+    if c5.button("이 칸에 넣기", key=f"fill_apply_{key_week}", type="primary", width="stretch",
+                 disabled=wk.is_fixed(day, row)):
         _fill_cell(store, student, week, plan, cells, day, row, subject, manual, int(qty), unit)
-    if c6.button("이 칸 비우기", key=f"fill_clear_{key_week}", width="stretch"):
+    if c6.button("이 칸 비우기", key=f"fill_clear_{key_week}", width="stretch",
+                 disabled=wk.is_fixed(day, row)):
         try:
             new_cells = wk.clear_cell(cells, day, row)
         except ValueError as exc:

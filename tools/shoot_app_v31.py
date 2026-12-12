@@ -139,12 +139,7 @@ def capture_fill(browser, base: str) -> None:
     phone.keyboard.press("ArrowDown")          # 월 → 화
     phone.keyboard.press("Enter")
     phone.wait_for_timeout(1800)
-    phone.get_by_label("시간").first.click()
-    phone.wait_for_timeout(700)
-    phone.keyboard.press("ArrowDown")
-    phone.keyboard.press("ArrowDown")          # 07:00 → 09:00
-    phone.keyboard.press("Enter")
-    phone.wait_for_timeout(2000)
+    # 시간은 기본값(09:00) 그대로
     shot(phone, "38_폰_칸고르기_화0900.png", crop=False)
     phone.get_by_role("button", name="마더텅 수능기출").first.click()
     phone.wait_for_timeout(2800)

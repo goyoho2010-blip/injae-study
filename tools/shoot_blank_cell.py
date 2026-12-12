@@ -1,4 +1,8 @@
-"""35·36 캡처 — 고정 칸(VOCA)을 실제로 지우고 저장해 '원래대로 되돌림' 안내까지 담는다."""
+"""35·36 캡처 — 고정 칸(VOCA)을 실제로 지우고 저장해 '원래대로 되돌림' 안내까지 담는다.
+
+블랭킹이 가끔 빗나가므로, 저장 뒤 경고가 뜬 시도만 35(지운 화면)·36(되돌림)으로 남긴다.
+"""
+
 import sys
 from pathlib import Path
 
@@ -24,7 +28,7 @@ def open_editor(page, base: str) -> None:
     page.get_by_role("tab", name="오늘 시작과 마감").wait_for(timeout=45000)
     page.wait_for_timeout(2200)
     page.get_by_role("tab", name="자기주도 학습플랜 작성").first.click()
-    page.wait_for_timeout(2500)
+    page.wait_for_timeout(2600)
 
 
 proc = start_server(8631, DATA, "2026-12-14T09:20:00")
@@ -33,34 +37,37 @@ try:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 390, "height": 2600}, device_scale_factor=2,
                                 is_mobile=True, has_touch=True)
-        for attempt in range(1, 4):
+        done = False
+        for attempt in range(1, 6):
             open_editor(page, "http://127.0.0.1:8631")
             editor = page.locator("[data-testid='stDataFrame']:visible").first
             editor.scroll_into_view_if_needed()
-            page.wait_for_timeout(1200)
+            page.wait_for_timeout(1500)
             box = editor.bounding_box()
-            # 2번째 줄 월 칸을 잡고 ↑로 첫 줄(월 07:00 고정 칸)로 올라간다
-            page.mouse.click(box["x"] + 130, box["y"] + 80)
-            page.wait_for_timeout(1200)
-            page.keyboard.press("ArrowUp")
-            page.wait_for_timeout(700)
-            page.keyboard.press("Enter")
+            page.mouse.click(box["x"] + 130, box["y"] + 44)   # 첫 줄 월 (07:00 고정)
+            page.wait_for_timeout(1000)
+            page.mouse.dblclick(box["x"] + 130, box["y"] + 44)
             page.wait_for_timeout(900)
+            page.wait_for_timeout(1000)
             page.keyboard.press("Control+a")
             page.keyboard.press("Delete")
             page.keyboard.press("Enter")
             page.wait_for_timeout(1200)
-            editor.screenshot(path=str(OUT / "35_폰_고정칸_지운상태.png"))
-            print("attempt", attempt, "saved 35")
+            candidate = OUT / "_candidate35.png"
+            editor.screenshot(path=str(candidate))
             page.get_by_role("button", name="표 편집 저장 — 완성 표에 반영").first.click()
-            page.wait_for_timeout(3500)
+            page.wait_for_timeout(3600)
             warned = page.get_by_text("고정 칸은 바꿀 수 없어").count()
             print("attempt", attempt, "warned", warned)
             if warned:
+                candidate.replace(OUT / "35_폰_고정칸_지운상태.png")
                 page.screenshot(path=str(OUT / "36_폰_저장뒤_고정칸_되돌림.png"), full_page=True)
                 _crop(OUT / "36_폰_저장뒤_고정칸_되돌림.png")
-                print("saved 36")
+                print("saved 35/36")
+                done = True
                 break
+        if not done:
+            print("blanking did not land in 5 attempts")
         browser.close()
 finally:
     proc.terminate()

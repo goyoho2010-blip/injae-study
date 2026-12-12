@@ -263,15 +263,17 @@ def test_weekly_tab_fill_and_confirm_opens_today_bottles(app_env):
     assert "확정되었습니다" in texts
 
 
-def test_fixed_cell_is_not_editable_by_the_form(app_env):
+def test_fixed_cell_cannot_be_filled_from_the_picker(app_env):
+    """고정 칸을 고르면 화면이 알려 주고, 교재 버튼·넣기 버튼은 잠긴다."""
     at = _login(_app())
     at.selectbox(key=f"fill_day_{WEEK}").set_value("mon")
     at.selectbox(key=f"fill_row_{WEEK}").set_value("07:00")
-    at.selectbox(key=f"fill_subject_{WEEK}").set_value("math")
-    at.text_input(key=f"fill_manual_{WEEK}").set_value("마플수능기출")
-    at.button(key=f"fill_apply_{WEEK}").click().run()
+    at.run()
     assert not at.exception
-    assert any("고정 칸" in (e.value or "") for e in at.error)
+    assert "고정 칸" in _texts(at)
+    from streamlit.testing.v1.errors import AppTestError
+    with pytest.raises(AppTestError):                       # 넣기 버튼이 잠겨 있다
+        at.button(key=f"fill_apply_{WEEK}").click()
     plan = app_env["store"].get_plan(app_env["student"]["id"], WEEK)
     assert plan is None or plan["weekly"]["cells"]["mon"]["07:00"]["kind"] == "voca"
 
