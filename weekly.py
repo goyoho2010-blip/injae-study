@@ -2,8 +2,9 @@
 
 첨부한 엑셀 '자기주도 학습 플랜' 표를 그대로 앱으로 옮긴다.
 
-  시간(1시간) × 월~일 7열, 07:00~08:00 부터 24:00~01:00 까지 18줄.
-  기본 고정 칸: 월·화·금 07:00 VOCA · 평일 12:00 점심 · 평일 17:00 저녁 ·
+  시간(1시간) × 월~일 7열, AM 8 부터 PM 12(밤 12시~01:00) 까지 17줄.
+  시간 표기는 12시간제 — `AM 8` … `AM 12(낮)` · `PM 1` … `PM 12(밤)`.
+  기본 고정 칸: 월·화·금 AM 8(08:00) VOCA · 평일 12:00 점심 · 평일 17:00 저녁 ·
                 월·화·목 18:00~22:00 인재관(노란 강조).
 
 plan(JSON) 안에는 `weekly` 키로 저장한다(테이블·칸을 새로 만들지 않는다 → 수파베이스
@@ -12,7 +13,7 @@ SQL을 다시 실행하지 않아도 된다).
   "weekly": {
       "status": "draft" | "confirmed",
       "confirmed_at": "2026-12-12T13:00:00",
-      "cells": {"mon": {"07:00": {"kind": "voca", "subject": "english",
+      "cells": {"mon": {"08:00": {"kind": "voca", "subject": "english",
                                   "textbook": "VOCA", "goal": "", "qty": 0,
                                   "unit": "단어", "memo": ""}, ...}, ...},
       "links": {"math|마플 수능기출": "<교재 병 id>", ...}   # 확정 때 만든 병 연결
@@ -34,18 +35,28 @@ from typing import Any, Iterable, Mapping
 import plan_service as ps
 
 # ── 표 구조 ──────────────────────────────────────────────────────────
-FIRST_HOUR = 7
-LAST_HOUR = 25          # 24:00~01:00 까지
+FIRST_HOUR = 8
+LAST_HOUR = 25          # AM 8 … PM 12(밤 12시~01:00)
 HOURS = tuple(range(FIRST_HOUR, LAST_HOUR))
 
 
-def _row(hour: int) -> dict:
+def time_label(hour: int) -> str:
+    """12시간제 시간표기 — AM 8 … AM 11 · AM 12(낮) · PM 1 … PM 11 · PM 12(밤).
+
+    낮 12시와 밤 12시가 헷갈리지 않게 AM 12(낮) / PM 12(밤)으로 적는다.
+    """
+    if hour == 12:
+        return "AM 12(낮)"
     if hour >= 24:
-        label = "24:00~01:00"
-    else:
-        label = f"{hour:02d}:00~{hour + 1:02d}:00"
-    return {"key": f"{hour:02d}:00", "label": label, "start": hour * 60, "end": (hour + 1) * 60,
-            "hour": hour}
+        return "PM 12(밤)"
+    if hour < 12:
+        return f"AM {hour}"
+    return f"PM {hour - 12}"
+
+
+def _row(hour: int) -> dict:
+    return {"key": f"{hour:02d}:00", "label": time_label(hour), "start": hour * 60,
+            "end": (hour + 1) * 60, "hour": hour}
 
 
 ROWS: tuple[dict, ...] = tuple(_row(h) for h in HOURS)
@@ -53,6 +64,9 @@ ROW_KEYS = tuple(r["key"] for r in ROWS)
 ROW_BY_KEY = {r["key"]: r for r in ROWS}
 ROW_BY_LABEL = {r["label"]: r["key"] for r in ROWS}
 SLOT_MINUTES = 60
+
+# v3.1까지 있던 07:00~08:00 줄 — 표에서 뺐지만 예전에 저장된 칸은 잃지 않게 AM 8로 옮겨 읽는다.
+LEGACY_ROW_MAP = {"07:00": "08:00", "07:00~08:00": "08:00"}
 
 DAY_KEYS = ps.DAY_KEYS
 DAY_LABELS = ps.DAY_LABELS
@@ -82,7 +96,7 @@ def _build_fixed() -> dict[tuple[str, str], dict]:
     """엑셀 표의 노란/고정 칸 — 학생이 지우거나 바꿀 수 없다."""
     out: dict[tuple[str, str], dict] = {}
     for day in ("mon", "tue", "fri"):
-        out[(day, "07:00")] = _cell(KIND_VOCA, "english", VOCA_TEXT)
+        out[(day, "08:00")] = _cell(KIND_VOCA, "english", VOCA_TEXT)
     for day in ("mon", "tue", "wed", "thu", "fri"):
         out[(day, "12:00")] = _cell(KIND_MEAL, "", MEAL_LUNCH)
         out[(day, "17:00")] = _cell(KIND_MEAL, "", MEAL_DINNER)
@@ -104,7 +118,7 @@ def fixed_note(day: str, row: str) -> str:
     cell = FIXED_CELLS.get((str(day), str(row))) or {}
     kind = cell.get("kind")
     if kind == KIND_VOCA:
-        return "VOCA(고정 · 월·화·금 07:00~08:00)"
+        return "VOCA(고정 · 월·화·금 AM 8)"
     if kind == KIND_MEAL:
         return f"{cell.get('textbook') or '식사'}(고정 · 평일)"
     if kind == KIND_INJAE:
@@ -151,20 +165,36 @@ def default_cells() -> dict[str, dict[str, dict]]:
 
 
 def normalize_cells(raw: Any) -> dict[str, dict[str, dict]]:
-    """저장된 칸을 안전하게 읽는다(고정 칸은 언제나 되살린다)."""
+    """저장된 칸을 안전하게 읽는다(고정 칸은 언제나 되살린다).
+
+    v3.1까지 저장된 `07:00` 칸은 AM 8(`08:00`) 칸으로 옮겨 읽는다 — 표에서 줄을 뺐어도
+    학생이 적어 둔 칸을 잃지 않게. 같은 날 `08:00` 칸이 이미 있으면 그 칸을 그대로 둔다.
+    """
     out: dict[str, dict[str, dict]] = {}
     if isinstance(raw, Mapping):
         for day, rows in raw.items():
             key = str(day)
             if key not in DAY_KEYS or not isinstance(rows, Mapping):
                 continue
+            here: dict[str, dict] = {}
+            legacy: dict[str, dict] = {}
             for row_key, value in rows.items():
                 row = str(row_key)
-                if row not in ROW_BY_KEY or is_fixed(key, row):
-                    continue
-                cell = clean_cell(value)
-                if cell:
-                    out.setdefault(key, {})[row] = cell
+                if row in ROW_BY_KEY:
+                    if is_fixed(key, row):
+                        continue
+                    cell = clean_cell(value)
+                    if cell:
+                        here[row] = cell
+                elif row in LEGACY_ROW_MAP:
+                    cell = clean_cell(value)
+                    if cell:
+                        legacy[LEGACY_ROW_MAP[row]] = cell
+            for row, cell in legacy.items():
+                if row not in here and not is_fixed(key, row):
+                    here[row] = cell
+            if here:
+                out[key] = here
     for (day, row), cell in FIXED_CELLS.items():
         out.setdefault(day, {})[row] = dict(cell)
     return {day: rows for day, rows in out.items() if rows}
@@ -372,6 +402,34 @@ def editor_frame(cells: Any):
         {label: [row["texts"][i] for row in grid["rows"]]
          for i, label in enumerate(grid["header"])},
         index=[row["label"] for row in grid["rows"]])
+
+
+def editor_column_config():
+    """`st.data_editor` 열 설정 — 시간(표 머리) 열을 폰에서도 왼쪽에 고정한다.
+
+    표를 옆으로 밀어도 '시간'이 맨 왼쪽에 남아 어느 줄이 몇 시인지 잃지 않는다.
+    Streamlit 1.43처럼 `pinned`가 없는 판에서는 글자 열로만 둔다.
+    """
+    import streamlit as st
+
+    config = {label: st.column_config.TextColumn(label, width="small") for label in DAY_LABELS}
+    try:
+        config["_index"] = st.column_config.TextColumn("시간", width="small", pinned=True)
+    except TypeError:      # pinned를 모르는 판
+        config["_index"] = st.column_config.TextColumn("시간", width="small")
+    return config
+
+
+def is_time_order(frame: Any) -> bool:
+    """편집기 행이 시간 순서 그대로인가 — 머리글 정렬로 순서가 섞였는지 본다."""
+    if frame is None:
+        return True
+    try:
+        labels = [str(value) for value in list(frame.index)]
+    except Exception:      # noqa: BLE001 - DataFrame이 아니면 순서를 따지지 않는다
+        return True
+    expected = [row["label"] for row in ROWS]
+    return labels == expected[:len(labels)]
 
 
 def apply_frame(cells: Any, frame: Any) -> tuple[dict, list[str]]:
@@ -630,9 +688,9 @@ OTHER_BOOK = "직접 입력"
 def base_timetable_lines() -> tuple[tuple[str, str], ...]:
     """'자기주도 학습표' 기본 권장 틀 — 참고 카드에 그대로 보여 준다."""
     return (
-        ("월·화·금 07:00~08:00", "VOCA"),
-        ("월~금 12:00~13:00", "점심"),
-        ("월~금 17:00~18:00", "저녁"),
-        ("월·화·목 18:00~22:00", "인재관 (노란 음영)"),
+        ("월·화·금 AM 8 (08:00~09:00)", "VOCA"),
+        ("월~금 12:00~13:00 (AM 12~PM 1)", "점심"),
+        ("월~금 17:00~18:00 (PM 5~6)", "저녁"),
+        ("월·화·목 18:00~22:00 (PM 6~10)", "인재관 (노란 음영)"),
         ("그 밖의 시간", "본인 학습 교과·교재·목표량"),
     )

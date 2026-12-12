@@ -21,18 +21,22 @@ WEEK = "2026-12-14"
 
 
 # ── 표 구조 ──────────────────────────────────────────────────────────
-def test_rows_cover_seven_to_one():
-    assert len(wk.ROWS) == 18
-    assert wk.ROWS[0]["key"] == "07:00" and wk.ROWS[0]["label"] == "07:00~08:00"
-    assert wk.ROWS[-1]["key"] == "24:00" and wk.ROWS[-1]["label"] == "24:00~01:00"
-    assert wk.ROWS[10]["label"] == "17:00~18:00"
+def test_rows_cover_am8_to_pm12():
+    assert len(wk.ROWS) == 17
+    assert wk.ROWS[0]["key"] == "08:00" and wk.ROWS[0]["label"] == "AM 8"
+    assert [r["label"] for r in wk.ROWS[4:6]] == ["AM 12(낮)", "PM 1"]
+    assert wk.ROWS[-1]["key"] == "24:00" and wk.ROWS[-1]["label"] == "PM 12(밤)"
+    assert wk.ROWS[10]["label"] == "PM 6"                 # 18:00~19:00
+    assert wk.time_label(11) == "AM 11" and wk.time_label(23) == "PM 11"
+    assert wk.ROWS[0]["start"] == 480 and wk.ROWS[-1]["end"] == 25 * 60
 
 
 def test_fixed_cells_match_the_excel_sheet():
-    # 월·화·금 07:00 VOCA
+    # 월·화·금 AM 8 VOCA (v3.1까지는 07:00)
     for day in ("mon", "tue", "fri"):
-        assert wk.cell_text(wk.FIXED_CELLS[(day, "07:00")]) == "VOCA"
-    assert ("wed", "07:00") not in wk.FIXED_CELLS
+        assert wk.cell_text(wk.FIXED_CELLS[(day, "08:00")]) == "VOCA"
+    assert ("wed", "08:00") not in wk.FIXED_CELLS
+    assert ("mon", "07:00") not in wk.FIXED_CELLS
     # 평일 점심·저녁
     for day in ("mon", "tue", "wed", "thu", "fri"):
         assert wk.cell_text(wk.FIXED_CELLS[(day, "12:00")]) == "점심"
@@ -46,19 +50,32 @@ def test_fixed_cells_match_the_excel_sheet():
 
 def test_normalize_cells_restores_fixed_and_drops_bad_values():
     cells = wk.normalize_cells({
-        "mon": {"07:00": {"kind": "custom", "subject": "math", "textbook": "가짜"},
-                "09:00": {"kind": "custom", "subject": "없는과목", "textbook": "마플", "qty": 10},
+        "mon": {"09:00": {"kind": "custom", "subject": "없는과목", "textbook": "마플", "qty": 10},
                 "25:00": {"subject": "math"},
                 "10:00": {"subject": "", "textbook": "", "goal": "", "qty": 0}},
         "화": {"09:00": {"subject": "math"}},
     })
     # 고정 칸은 다시 살아난다
-    assert wk.cell_text(cells["mon"]["07:00"]) == "VOCA"
+    assert wk.cell_text(cells["mon"]["08:00"]) == "VOCA"
     # 모르는 과목은 과목만 비고 교재는 남는다
     assert cells["mon"]["09:00"]["subject"] == "" and cells["mon"]["09:00"]["textbook"] == "마플"
     assert "25:00" not in cells["mon"]
     assert "11:00" not in cells["mon"]          # 빈 칸은 저장하지 않는다
     assert set(cells) <= set(wk.DAY_KEYS)
+
+
+def test_legacy_0700_cells_move_to_am8():
+    """v3.1까지 저장된 07:00 칸 — 표에서 줄을 뺐어도 잃지 않고 AM 8로 옮겨 읽는다."""
+    cells = wk.normalize_cells({
+        "wed": {"07:00": {"kind": "custom", "subject": "english",
+                           "textbook": "천일문", "qty": 20, "unit": "단어"}},
+        "thu": {"07:00": {"subject": "math", "textbook": "가짜"},
+                "08:00": {"subject": "korean", "textbook": "매3문"}},
+        "mon": {"07:00": {"subject": "math", "textbook": "가짜"}},
+    })
+    assert cells["wed"]["08:00"]["textbook"] == "천일문"          # AM 8로 옮겨 살아남는다
+    assert cells["thu"]["08:00"]["textbook"] == "매3문"            # 이미 있던 AM 8이 이긴다
+    assert wk.cell_text(cells["mon"]["08:00"]) == "VOCA"        # 고정 칸이 이긴다
 
 
 def test_set_cell_and_clear_and_fixed_guard():
@@ -67,7 +84,9 @@ def test_set_cell_and_clear_and_fixed_guard():
     assert wk.cell_text(cells["mon"]["09:00"]) == "수학 · 마플수능기출 · 30문항"
     cells = wk.clear_cell(cells, "mon", "09:00")
     assert "09:00" not in cells["mon"]                    # 채운 칸만 지운다
-    assert wk.cell_text(cells["mon"]["07:00"]) == "VOCA"  # 고정 칸은 그대로
+    assert wk.cell_text(cells["mon"]["08:00"]) == "VOCA"  # 고정 칸은 그대로
+    with pytest.raises(ValueError):
+        wk.set_cell({}, "mon", "08:00", "math", "마플", "10문항", 10, "문항")
     with pytest.raises(ValueError):
         wk.set_cell({}, "mon", "07:00", "math", "마플", "10문항", 10, "문항")
     with pytest.raises(ValueError):
@@ -94,37 +113,47 @@ def test_parse_text_and_cell_text_roundtrip():
 def test_matrix_and_apply_matrix_protect_fixed_cells():
     grid = wk.matrix(wk.default_cells())
     assert grid["header"] == ["월", "화", "수", "목", "금", "토", "일"]
-    assert len(grid["rows"]) == 18
+    assert len(grid["rows"]) == 17
     assert grid["rows"][0]["texts"][0] == "VOCA"
     texts = [list(row["texts"]) for row in grid["rows"]]
-    texts[2][0] = "수학 · 마플수능기출 · 30문항"       # 월 09:00
-    texts[0][0] = "국어로 바꿈"                        # 월 07:00 = 고정 칸
-    texts[1][2] = "국어 · 마더텅 수능기출 · 2지문"      # 수 08:00
+    texts[1][0] = "수학 · 마플수능기출 · 30문항"       # 월 AM 9
+    texts[0][0] = "국어로 바꿈"                        # 월 AM 8 = 고정 칸
+    texts[1][2] = "국어 · 마더텅 수능기출 · 2지문"      # 수 AM 9
     cells, fixed_changed = wk.apply_matrix(wk.default_cells(), texts)
     assert cells["mon"]["09:00"]["subject"] == "math"
-    assert cells["wed"]["08:00"]["subject"] == "korean"
-    assert wk.cell_text(cells["mon"]["07:00"]) == "VOCA"
+    assert cells["wed"]["09:00"]["subject"] == "korean"
+    assert wk.cell_text(cells["mon"]["08:00"]) == "VOCA"
     assert fixed_changed and "월" in fixed_changed[0]
     # 빈칸으로 지우기
-    texts[2][0] = ""
+    texts[1][0] = ""
     cleared, _ = wk.apply_matrix(cells, texts)
     assert "09:00" not in cleared.get("mon", {})
 
 
 def test_editor_frame_keeps_mon_voca_and_restores_it_when_blanked():
-    """폰에서 월 07:00 VOCA가 빈칸으로 보이던 문제 — 표 데이터는 언제나 VOCA이고,
+    """폰에서 월 AM 8 VOCA가 빈칸으로 보이던 문제 — 표 데이터는 언제나 VOCA이고,
     고친 칸(빈칸)은 저장할 때 원래대로 되돌아간다."""
     cells = wk.default_cells()
     frame = wk.editor_frame(cells)
-    assert frame.loc["07:00~08:00", "월"] == "VOCA"     # 첫 데이터 칸부터 값이 있다
-    assert frame.loc["07:00~08:00", "화"] == "VOCA"
-    assert frame.loc["07:00~08:00", "수"] == ""
+    assert list(frame.index)[0] == "AM 8" and list(frame.index)[-1] == "PM 12(밤)"
+    assert frame.loc["AM 8", "월"] == "VOCA"            # 첫 데이터 칸부터 값이 있다
+    assert frame.loc["AM 8", "화"] == "VOCA"
+    assert frame.loc["AM 8", "수"] == ""
+    assert wk.is_time_order(frame)
 
     blanked = frame.copy()
-    blanked.loc["07:00~08:00", "월"] = ""
+    blanked.loc["AM 8", "월"] = ""
     restored, changed = wk.apply_frame(cells, blanked)
-    assert wk.cell_text(restored["mon"]["07:00"]) == "VOCA"
-    assert changed == ["월 07:00~08:00"]
+    assert wk.cell_text(restored["mon"]["08:00"]) == "VOCA"
+    assert changed == ["월 AM 8"]
+
+
+def test_editor_column_config_pins_the_time_column():
+    pytest.importorskip("streamlit")
+    config = wk.editor_column_config()
+    assert set(config) == {"월", "화", "수", "목", "금", "토", "일", "_index"}
+    assert config["_index"]["label"] == "시간"
+    assert config["_index"]["pinned"] is True
 
 
 def test_apply_frame_follows_labels_when_table_is_sorted():
@@ -184,7 +213,7 @@ def test_normalize_plan_keeps_weekly_block():
     # weekly가 없는 예전 plan도 고정 칸이 있는 빈 표로 열린다
     old = ps.normalize_plan({"slots": {}})
     assert old["weekly"]["status"] == "draft"
-    assert wk.cell_text(old["weekly"]["cells"]["mon"]["07:00"]) == "VOCA"
+    assert wk.cell_text(old["weekly"]["cells"]["mon"]["08:00"]) == "VOCA"
 
 
 # ── 화면(AppTest) ────────────────────────────────────────────────────
@@ -236,7 +265,7 @@ def test_weekly_tab_fill_and_confirm_opens_today_bottles(app_env):
     assert "마더텅 수능기출" in texts and "워드마스터 수능2000" in texts
     # 엑셀형 표(편집기)의 첫 칸에도 VOCA가 보인다(폰에서 빈칸으로 보이던 문제)
     editor = at.data_editor[0].value
-    assert editor.loc["07:00~08:00", "월"] == "VOCA"
+    assert editor.loc["AM 8", "월"] == "VOCA"
 
     at.selectbox(key=f"fill_day_{WEEK}").set_value("mon")
     at.selectbox(key=f"fill_row_{WEEK}").set_value("09:00")
@@ -267,7 +296,7 @@ def test_fixed_cell_cannot_be_filled_from_the_picker(app_env):
     """고정 칸을 고르면 화면이 알려 주고, 교재 버튼·넣기 버튼은 잠긴다."""
     at = _login(_app())
     at.selectbox(key=f"fill_day_{WEEK}").set_value("mon")
-    at.selectbox(key=f"fill_row_{WEEK}").set_value("07:00")
+    at.selectbox(key=f"fill_row_{WEEK}").set_value("08:00")
     at.run()
     assert not at.exception
     assert "고정 칸" in _texts(at)
@@ -275,7 +304,7 @@ def test_fixed_cell_cannot_be_filled_from_the_picker(app_env):
     with pytest.raises(AppTestError):                       # 넣기 버튼이 잠겨 있다
         at.button(key=f"fill_apply_{WEEK}").click()
     plan = app_env["store"].get_plan(app_env["student"]["id"], WEEK)
-    assert plan is None or plan["weekly"]["cells"]["mon"]["07:00"]["kind"] == "voca"
+    assert plan is None or plan["weekly"]["cells"]["mon"]["08:00"]["kind"] == "voca"
 
 
 def test_next_week_copies_last_week_plan(app_env):

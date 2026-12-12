@@ -765,7 +765,7 @@ def _weekly_cell_fill(store, student: dict, week: date, plan: dict, cells: dict,
     day = c1.selectbox("요일", list(wk.DAY_KEYS),
                        format_func=lambda d: f"{ps.DAY_KEY_TO_LABEL[d]}요일",
                        key=f"fill_day_{key_week}")
-    row = c2.selectbox("시간", list(wk.ROW_KEYS), index=2,
+    row = c2.selectbox("시간", list(wk.ROW_KEYS), index=1,
                        format_func=lambda r: wk.ROW_BY_KEY[r]["label"],
                        key=f"fill_row_{key_week}")
     current = (cells.get(day) or {}).get(row)
@@ -825,13 +825,14 @@ def _weekly_grid_edit(store, student: dict, week: date, plan: dict, cells: dict,
     st.caption("'과목 · 교재 · 목표량' 순서로 적으세요. 예: `수학 · 마플수능기출 · 30문항`. "
                "빈칸으로 지우면 그 칸이 비워집니다. VOCA·점심·저녁·인재관은 고정 칸이라 "
                "지우거나 바꿔도 저장할 때 원래대로 돌아옵니다.")
+    st.caption("시간은 AM 8 ~ PM 12(밤 12시) — 한 칸이 1시간입니다. AM 12는 낮 12시(점심), "
+               "PM 12는 밤 12시~01:00입니다. `시간` 열은 왼쪽에 고정되어 표를 밀어도 그대로 있습니다.")
     frame = wk.editor_frame(cells)
     with st.form(f"wk_edit_{key_week}"):
         edited = st.data_editor(
             frame, key=_editor_key(key_week), num_rows="fixed",
             height=min(len(frame) * 35 + 40, 720), width="stretch",
-            column_config={label: st.column_config.TextColumn(label, width="small")
-                           for label in wk.DAY_LABELS})
+            column_config=wk.editor_column_config())
         saved = st.form_submit_button("표 편집 저장 — 완성 표에 반영", type="primary",
                                       width="stretch")
     if saved:
@@ -839,12 +840,20 @@ def _weekly_grid_edit(store, student: dict, week: date, plan: dict, cells: dict,
         _save_weekly_cells(store, student, week, plan, new_cells)
         _fresh_editor()
         message = "표를 저장했습니다. 위 완성 표에 그대로 반영했습니다."
+        if not wk.is_time_order(edited):
+            message += " 행 순서가 섞여 있었어 시간 순서로 다시 그렸습니다."
         if fixed_changed:
             message += (" 고정 칸은 바꿀 수 없어 원래대로 되돌렸습니다: "
                         + ", ".join(fixed_changed[:6]))
             _flash(message, "warning")
         else:
             _flash(message)
+        st.rerun()
+    c_order, _ = st.columns([1.4, 1])
+    if c_order.button("↕ 시간 순서로 되돌리기", key=f"wk_order_{key_week}", width="stretch",
+                      help="표 머리글을 눌러 행 순서가 섞였을 때 누르면 시간 순서로 다시 그립니다."):
+        _fresh_editor()
+        _flash("표를 시간 순서(AM 8 → PM 12)로 다시 그렸습니다.")
         st.rerun()
 
 
