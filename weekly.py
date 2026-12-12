@@ -414,9 +414,10 @@ def editor_column_config():
 
     config = {label: st.column_config.TextColumn(label, width="small") for label in DAY_LABELS}
     try:
-        config["_index"] = st.column_config.TextColumn("시간", width="small", pinned=True)
-    except TypeError:      # pinned를 모르는 판
-        config["_index"] = st.column_config.TextColumn("시간", width="small")
+        pinned = st.column_config.TextColumn("시간", width="small", pinned=True)
+    except TypeError:      # pinned를 모르는 예전 판(1.43 등) — 예전처럼 글자 열만 둔다
+        return config
+    config["_index"] = pinned
     return config
 
 
