@@ -309,6 +309,15 @@ def _detail(store, students) -> None:
     st.caption("학생이 입력한 내용을 그대로 보여 줍니다. 원장님·강사 화면에서는 바꿀 수 없습니다.")
 
 
+def _download_excel(label: str, data: bytes, file_name: str, key: str) -> None:
+    """엑셀 내려받기 버튼 — `width`를 모르는 예전 Streamlit에서도 그대로 뜨게."""
+    try:
+        st.download_button(label, data=data, file_name=file_name, mime=wkex.MIME_XLSX,
+                           key=key, width="stretch")
+    except TypeError:
+        st.download_button(label, data=data, file_name=file_name, mime=wkex.MIME_XLSX, key=key)
+
+
 def _plan_excel(store, student: dict, week: date, plan: dict) -> None:
     """이 학생의 주간 학습플랜을 엑셀로 내려받고, 종이·엑셀 계획을 대신 올려 준다.
 
@@ -320,11 +329,9 @@ def _plan_excel(store, student: dict, week: date, plan: dict) -> None:
     with st.expander("📥 학습플랜 엑셀 — 내려받기 · 대신 올리기"):
         st.caption("학생이 쓴 계획을 엑셀로 내려받아 보관·인쇄할 수 있고, 종이에 써 온 계획을 여기서 올려 줄 수도 "
                    "있습니다. 대신 올린 계획은 학생 화면에서 '작성 중'으로 열리고, 확정은 학생이 직접 합니다.")
-        st.download_button(
-            "📥 이 학생의 학습플랜 엑셀 내려받기",
-            data=wkex.template_bytes(weekly_plan["cells"], week),
-            file_name=wkex.file_name(week), mime=wkex.MIME_XLSX,
-            key=f"adm_xlsx_dl_{gen}", width="stretch")
+        _download_excel("📥 이 학생의 학습플랜 엑셀 내려받기",
+                        wkex.template_bytes(weekly_plan["cells"], week),
+                        wkex.file_name(week), f"adm_xlsx_dl_{gen}")
         upload = st.file_uploader("작성한 학습플랜 엑셀(.xlsx)", type=["xlsx"], key=f"adm_xlsx_up_{gen}")
         if upload is None:
             return

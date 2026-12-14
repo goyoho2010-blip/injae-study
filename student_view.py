@@ -821,6 +821,15 @@ def _weekly_cell_fill(store, student: dict, week: date, plan: dict, cells: dict,
             st.rerun()
 
 
+def _download_excel(label: str, data: bytes, file_name: str, key: str) -> None:
+    """엑셀 내려받기 버튼 — `width`를 모르는 예전 Streamlit에서도 그대로 뜨게."""
+    try:
+        st.download_button(label, data=data, file_name=file_name, mime=wkex.MIME_XLSX,
+                           key=key, width="stretch")
+    except TypeError:      # 아주 예전 판 — 폭 지정 없이
+        st.download_button(label, data=data, file_name=file_name, mime=wkex.MIME_XLSX, key=key)
+
+
 def _weekly_excel_bytes(cells: dict, week: date) -> bytes:
     """양식 바이트 — 같은 계획·같은 주면 한 번만 만든다(다운로드 버튼이 매번 다시 그리지 않게)."""
     payload = json.dumps(cells, ensure_ascii=False, sort_keys=True) if wk.has_custom(cells) else ""
@@ -842,10 +851,8 @@ def _weekly_excel_section(store, student: dict, week: date, plan: dict, cells: d
                "이 화면의 표에 그대로 들어갑니다. 고정 칸과 교과 병·학습 마감은 그대로 이어집니다.")
     gen = int(st.session_state.get(EDITOR_GEN, 0))
     has_plan = wk.has_custom(cells)
-    st.download_button(
-        "📥 학습플랜 엑셀 양식 다운로드", data=_weekly_excel_bytes(cells, week),
-        file_name=wkex.file_name(week), mime=wkex.MIME_XLSX,
-        key=f"wk_xlsx_dl_{key_week}_{gen}", width="stretch")
+    _download_excel("📥 학습플랜 엑셀 양식 다운로드", _weekly_excel_bytes(cells, week),
+                    wkex.file_name(week), f"wk_xlsx_dl_{key_week}_{gen}")
     st.caption("지금 작성해 둔 계획이 채워진 채로 내려갑니다." if has_plan else
                "아직 쓴 계획이 없어 샘플 계획이 채워진 양식으로 내려갑니다 — 내 계획으로 고쳐서 올리세요.")
 
