@@ -1,12 +1,15 @@
-"""학생 화면 v3.1 — 탭 4개(오늘 시작과 마감 · 자기주도 학습플랜 작성 · 정규 시간표 · 교재 병).
+"""학생 화면 v3.3 — 탭 4개(오늘 시작과 마감 · 자기주도 학습플랜 작성 · 정규 시간표 · 교재 병).
 
 학생은 자기 것만 본다: 모든 조회·저장은 세션의 student_id로만 한다(다른 학생 id는 만들지 않는다).
 '오늘 시작과 마감'에서 완성된 학습플랜을 일단위/주단위로 보고, 오늘의 학습량(교재 병)은
 앱을 열면 시작 전에도 목표량 그대로 보인다 — 시작을 눌러야 병이 열리는 식으로 접지 않는다.
+
+v3.3 — 자기주도 학습플랜 작성 탭에 엑셀 양식 내려받기·올리기(weekly_excel).
 """
 
 from __future__ import annotations
 
+import json
 from datetime import date, time, timedelta
 
 import streamlit as st
@@ -22,6 +25,7 @@ import planner
 import render_html as rh
 import timetable as tt
 import weekly as wk
+import weekly_excel as wkex
 from phone_utils import only_last4
 
 WEEK_ANCHOR = "study_week_anchor"
@@ -817,6 +821,100 @@ def _weekly_cell_fill(store, student: dict, week: date, plan: dict, cells: dict,
             st.rerun()
 
 
+def _weekly_excel_bytes(cells: dict, week: date) -> bytes:
+    """양식 바이트 — 같은 계획·같은 주면 한 번만 만든다(다운로드 버튼이 매번 다시 그리지 않게)."""
+    payload = json.dumps(cells, ensure_ascii=False, sort_keys=True) if wk.has_custom(cells) else ""
+    return _cached_excel(payload, ps.date_key(week))
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _cached_excel(payload: str, week_key: str) -> bytes:
+    cells = json.loads(payload) if payload else None
+    return wkex.template_bytes(cells, week_key or None)
+
+
+def _weekly_excel_section(store, student: dict, week: date, plan: dict, cells: dict,
+                          key_week: str) -> None:
+    """엑셀 양식 내려받기 · 올린 파일 미리보기 · 현재 주에 적용."""
+    st.markdown("<div class='section-title'>📥 학습플랜 엑셀 — 양식 받아 작성하고 올리기</div>",
+                unsafe_allow_html=True)
+    st.caption("엑셀 양식(안내문·주의사항·참고 교재목록·샘플 시간표가 함께 들어 있습니다)에 계획을 적어 올리면 "
+               "이 화면의 표에 그대로 들어갑니다. 고정 칸과 교과 병·학습 마감은 그대로 이어집니다.")
+    gen = int(st.session_state.get(EDITOR_GEN, 0))
+    has_plan = wk.has_custom(cells)
+    st.download_button(
+        "📥 학습플랜 엑셀 양식 다운로드", data=_weekly_excel_bytes(cells, week),
+        file_name=wkex.file_name(week), mime=wkex.MIME_XLSX,
+        key=f"wk_xlsx_dl_{key_week}_{gen}", width="stretch")
+    st.caption("지금 작성해 둔 계획이 채워진 채로 내려갑니다." if has_plan else
+               "아직 쓴 계획이 없어 샘플 계획이 채워진 양식으로 내려갑니다 — 내 계획으로 고쳐서 올리세요.")
+
+    upload = st.file_uploader("작성한 학습플랜 엑셀(.xlsx) 올리기", type=["xlsx"],
+                              key=f"wk_xlsx_up_{key_week}_{gen}")
+    if upload is None:
+        st.caption("올리면 표 미리보기와 무엇이 바뀌는지를 먼저 보여 드립니다. "
+                   "[이 플랜을 적용하기]를 눌러야 저장됩니다.")
+        return
+
+    parsed = wkex.parse_plan_workbook(upload.getvalue())
+    for error in parsed["errors"]:
+        st.error(error)
+    if parsed["errors"]:
+        st.caption("양식을 그대로 쓰면 이 문제가 생기지 않습니다. '📥 학습플랜 엑셀 양식 다운로드'로 다시 받아 작성해 주세요.")
+        return
+    for notice in parsed["notices"]:
+        st.warning(notice)
+
+    new_cells = parsed["cells"] or wk.default_cells()
+    summary = parsed.get("summary") or wk.summary(new_cells)
+    m = st.columns(3)
+    m[0].metric("읽은 학습 칸", f"{parsed['count']}개")
+    m[1].metric("주간 학습 시간", ps.minutes_label(summary.get("minutes", 0)))
+    m[2].metric("과목", f"{sum(1 for v in (summary.get('per_subject') or {}).values() if v)}개")
+
+    st.markdown("<div class='section-title'>올린 엑셀 미리보기</div>", unsafe_allow_html=True)
+    st.dataframe(wk.editor_frame(new_cells), width="stretch")
+
+    target = week
+    file_week = parsed.get("week_start")
+    if file_week and ps.week_start(file_week) != ps.week_start(week):
+        st.markdown(rh.status_banner_html(
+            "엑셀에 적힌 주와 지금 화면의 주가 다릅니다",
+            f"엑셀: {ps.week_label(file_week)} · 지금 화면: {ps.week_label(week)} 주", "info"),
+            unsafe_allow_html=True)
+        if st.checkbox(f"엑셀에 적힌 주({ps.week_label(file_week)})에 반영합니다",
+                       value=False, key=f"wk_xlsx_week_{key_week}_{gen}"):
+            target = ps.week_start(file_week)
+
+    diff = wkex.diff_cells(cells, new_cells)
+    st.markdown(f"<div class='hint'>지금 화면의 계획과 견주면 — <b>{wkex.diff_text(diff)}</b></div>",
+                unsafe_allow_html=True)
+    if diff["changed_keys"]:
+        st.caption("고치는 칸: " + ", ".join(diff["changed_keys"][:8])
+                   + (" 외" if len(diff["changed_keys"]) > 8 else ""))
+    if diff["removed_keys"]:
+        st.caption("지우는 칸: " + ", ".join(diff["removed_keys"][:8])
+                   + (" 외" if len(diff["removed_keys"]) > 8 else ""))
+
+    if st.button(f"✅ 이 플랜을 {ps.week_label(target)} 주에 적용하기", type="primary",
+                 key=f"wk_xlsx_apply_{key_week}_{gen}", width="stretch"):
+        same_week = ps.week_start(target) == ps.week_start(week)
+        target_plan = plan if same_week else store.get_plan_full(student["id"], target)
+        target_cells = target_plan["weekly"]["cells"]
+        was_confirmed = target_plan["weekly"]["status"] == wk.STATUS_CONFIRMED
+        applied = diff if same_week else wkex.diff_cells(target_cells, new_cells)
+        _save_weekly_cells(store, student, target, target_plan, new_cells,
+                           status=wk.STATUS_DRAFT if was_confirmed else None)
+        _fresh_editor()
+        message = f"{ps.week_label(target)} 주에 엑셀 계획을 적용했습니다 — {wkex.diff_text(applied)}."
+        if was_confirmed:
+            message += " 확정이 풀렸습니다. 표를 확인한 뒤 [주간 계획 확정]을 다시 눌러 주세요."
+        else:
+            message += " 표를 확인하고 [주간 계획 확정]을 누르면 교과 병이 열립니다."
+        _flash(message)
+        st.rerun()
+
+
 def _weekly_grid_edit(store, student: dict, week: date, plan: dict, cells: dict,
                       key_week: str) -> None:
     """엑셀처럼 표에서 직접 고치기 — 저장하면 완성 표에 바로 반영된다."""
@@ -936,6 +1034,7 @@ def _tab_weekly_plan(store, student: dict, today: date) -> None:
     st.markdown(rh.weekly_grid_html(cells, week, today, confirmed), unsafe_allow_html=True)
     st.markdown(rh.weekly_summary_html(cells), unsafe_allow_html=True)
 
+    _weekly_excel_section(store, student, week, plan, cells, key_week)
     _weekly_grid_edit(store, student, week, plan, cells, key_week)
     _weekly_cell_fill(store, student, week, plan, cells, key_week)
     _weekly_confirm_area(store, student, week, plan, cells, confirmed, prev_ready,

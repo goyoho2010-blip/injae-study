@@ -82,6 +82,14 @@ INJAE_TEXT = "인재관"
 MEAL_LUNCH = "점심"
 MEAL_DINNER = "저녁"
 
+# 과목 이름의 다른 부름 — 학생이 학교 과목명 그대로 적어도 알아본다(토큰 하나가 통째로 같을 때만).
+SUBJECT_ALIASES: dict[str, str] = {
+    "통합사회": "inquiry1", "통사": "inquiry1", "탐구1": "inquiry1", "사회탐구": "inquiry1",
+    "통합과학": "inquiry2", "통과": "inquiry2", "탐구2": "inquiry2", "과학탐구": "inquiry2",
+    "한국사": "history", "국사": "history",
+    "영어": "english", "수학": "math", "국어": "korean",
+}
+
 STATUS_DRAFT = "draft"
 STATUS_CONFIRMED = "confirmed"
 
@@ -276,7 +284,7 @@ def parse_text(value: Any) -> dict | None:
     subject = ""
     rest: list[str] = []
     for token in tokens:
-        sid = ps.SUBJECT_NAMES.get(token)
+        sid = ps.SUBJECT_NAMES.get(token) or SUBJECT_ALIASES.get(token)
         if sid and not subject:
             subject = sid
             continue

@@ -18,3 +18,5 @@ venv/
 .capture-v31*/
 .shot31.log
 *.log
+.preview/
+.capture-v33*/

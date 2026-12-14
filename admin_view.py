@@ -21,6 +21,8 @@ import plan_service as ps
 import planner
 import render_html as rh
 import timetable as tt
+import weekly as wk
+import weekly_excel as wkex
 from phone_utils import normalize_name
 from storage import RELATED_LABELS
 
@@ -94,7 +96,7 @@ def _student_data(store, student: dict, week: date, today: date) -> dict:
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
                         "학생이 입력한 자기주도 학습 플랜(엑셀형)·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v3.1</span>"),
+                        "<span style='color:#cbd5e1'>9 to 10 v3.3</span>"),
                 unsafe_allow_html=True)
     _show_flash()
     students = store.list_students(active_only=True)
@@ -233,6 +235,7 @@ def _detail(store, students) -> None:
     st.markdown(rh.weekly_grid_html(weekly_plan["cells"], week, today,
                                     weekly_plan["status"] == "confirmed"),
                 unsafe_allow_html=True)
+    _plan_excel(store, student, week, plan)
 
     st.markdown("<div class='section-title'>정규 시간표</div>", unsafe_allow_html=True)
     st.markdown(rh.regular_timetable_html(plan, week, today), unsafe_allow_html=True)
@@ -304,6 +307,54 @@ def _detail(store, students) -> None:
     day_plan = store.get_plan_full(student["id"], picked)
     st.markdown(rh.day_slots_html(day_plan, picked), unsafe_allow_html=True)
     st.caption("학생이 입력한 내용을 그대로 보여 줍니다. 원장님·강사 화면에서는 바꿀 수 없습니다.")
+
+
+def _plan_excel(store, student: dict, week: date, plan: dict) -> None:
+    """이 학생의 주간 학습플랜을 엑셀로 내려받고, 종이·엑셀 계획을 대신 올려 준다.
+
+    대신 올린 계획은 **작성 중(draft)** 으로만 저장한다 — 확정은 학생이 자기 화면에서 한다
+    (원장 화면은 학생 계획을 승인하지 않는다는 규칙을 그대로 지킨다).
+    """
+    weekly_plan = plan["weekly"]
+    gen = int(st.session_state.get("admin_excel_gen") or 0)
+    with st.expander("📥 학습플랜 엑셀 — 내려받기 · 대신 올리기"):
+        st.caption("학생이 쓴 계획을 엑셀로 내려받아 보관·인쇄할 수 있고, 종이에 써 온 계획을 여기서 올려 줄 수도 "
+                   "있습니다. 대신 올린 계획은 학생 화면에서 '작성 중'으로 열리고, 확정은 학생이 직접 합니다.")
+        st.download_button(
+            "📥 이 학생의 학습플랜 엑셀 내려받기",
+            data=wkex.template_bytes(weekly_plan["cells"], week),
+            file_name=wkex.file_name(week), mime=wkex.MIME_XLSX,
+            key=f"adm_xlsx_dl_{gen}", width="stretch")
+        upload = st.file_uploader("작성한 학습플랜 엑셀(.xlsx)", type=["xlsx"], key=f"adm_xlsx_up_{gen}")
+        if upload is None:
+            return
+        parsed = wkex.parse_plan_workbook(upload.getvalue())
+        for error in parsed["errors"]:
+            st.error(error)
+        if parsed["errors"]:
+            return
+        for notice in parsed["notices"]:
+            st.warning(notice)
+        new_cells = parsed["cells"] or wk.default_cells()
+        st.dataframe(wk.editor_frame(new_cells), width="stretch")
+        diff = wkex.diff_cells(weekly_plan["cells"], new_cells)
+        st.markdown(f"<div class='hint'>학생의 지금 계획과 견주면 — <b>{wkex.diff_text(diff)}</b></div>",
+                    unsafe_allow_html=True)
+        confirm = st.checkbox(
+            f"{student['name']} 학생의 {ps.week_label(week)} 주 계획을 이 내용으로 바꿉니다(되돌릴 수 없음)",
+            key=f"adm_xlsx_confirm_{gen}")
+        if st.button("이 내용으로 학생 계획 바꾸기(작성 중으로 저장)",
+                     type="primary" if confirm else "secondary", width="stretch",
+                     disabled=not confirm, key=f"adm_xlsx_apply_{gen}"):
+            weekly_plan["cells"] = new_cells
+            weekly_plan["status"] = wk.STATUS_DRAFT
+            weekly_plan["confirmed_at"] = ""
+            plan["weekly"] = weekly_plan
+            store.save_plan(student["id"], ps.week_start(week), plan)
+            st.session_state["admin_excel_gen"] = gen + 1
+            _flash(f"{student['name']} 학생의 {ps.week_label(week)} 주 계획을 바꿨습니다 — "
+                   f"{wkex.diff_text(diff)}. 학생이 확인한 뒤 자기 화면에서 확정합니다.")
+            st.rerun()
 
 
 def _roster(store) -> None:
