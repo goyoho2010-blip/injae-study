@@ -21,7 +21,9 @@ SEMINAR_ADMIN_GEN = "seminar_admin_gen"     # 삭제 뒤 선택칸·동의 체�
 # 히어로 배너의 줄은 화면에서 직접 정한다. 모바일 카톡 인앱 브라우저에서
 # '설명 / 회', '접수됩 / 니다.'처럼 낱말 중간에서 꺾이던 것을 막는다.
 HERO_TITLE_LINES = ("겨울방학 자기주도", "학습플랜 설명회")
-HERO_SUB_LINES = ("참석하실 회차를 고르고 이름을 적어 주세요.", "제출하면 바로 접수됩니다.")
+# 학년마다 설명회 내용이 조금씩 다르므로, 학년(회차)과 이름을 적어 저장하라고 안내한다.
+HERO_SUB_LINES = ("학년마다 내용이 조금 다릅니다.", "본인 학년과 이름을 쓰고 저장하세요.")
+APPLY_BUTTON = "✅ 참석 신청 저장"
 
 
 def _hero_lines(lines: tuple[str, ...]) -> str:
@@ -49,13 +51,13 @@ def render_apply(store) -> None:
     st.markdown("<div class='section-title'>참석 신청</div>", unsafe_allow_html=True)
     with st.form("seminar_apply_form"):
         grade = st.radio(
-            "참석 회차", options=list(sm.GRADES),
+            "참석 회차 (본인 학년)", options=list(sm.GRADES),
             format_func=sm.grade_label, index=None, key="seminar_grade")
         name = st.text_input("이름", key="seminar_name", max_chars=sm.NAME_MAX,
                              placeholder="예: 홍길동 (학생 또는 학부모)")
         note = st.text_input("메모 (선택)", key="seminar_note", max_chars=sm.NOTE_MAX,
                              placeholder="예: 학부모 동반, 횡성고, 연락처 등")
-        submitted = st.form_submit_button("✅ 참석 신청 접수", type="primary", width="stretch")
+        submitted = st.form_submit_button(APPLY_BUTTON, type="primary", width="stretch")
     if not submitted:
         return
     try:

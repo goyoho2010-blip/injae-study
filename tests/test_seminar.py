@@ -16,6 +16,8 @@ from pathlib import Path
 import pytest
 
 import seminar as sm
+import seminar_view as sv
+import theme
 
 ROOT = Path(__file__).resolve().parents[1]
 AppTest = pytest.importorskip("streamlit.testing.v1").AppTest
@@ -200,7 +202,19 @@ def _admin_login(at, password: str = "2580"):
 
 
 def _submit_button(at):
-    return at.button(key="FormSubmitter:seminar_apply_form-✅ 참석 신청 접수")
+    return at.button(key=f"FormSubmitter:seminar_apply_form-{sv.APPLY_BUTTON}")
+
+
+def test_hero_heading_anchor_hidden_so_title_lines_center():
+    """Streamlit이 <h2> 뒤에 붙이는 제목 링크(헤더 앵커)는 마지막 줄 폭을 차지해
+    두 줄 제목의 아래 줄만 왼쪽으로 밀린다. 히어로 배너 안에서는 감춰야 한다."""
+    css = theme.CSS
+    assert ".login-hero [data-testid=\"stHeaderActionElements\"]" in css
+    assert '.login-hero h2 a[href^="#"]' in css
+    assert "display:none!important" in css.split(".login-hero h2 a[href^=\"#\"]", 1)[1].split("}", 1)[0]
+    # 제목·상단 라벨·안내 모두 가운데 정렬을 명시한다
+    assert "text-align:center" in css.split(".login-hero h2{", 1)[1].split("}", 1)[0]
+    assert "text-align:center" in css.split(".lh-sub{", 1)[1].split("}", 1)[0]
 
 
 def test_seminar_apply_page_renders_without_login(app_env):
@@ -214,11 +228,12 @@ def test_seminar_apply_page_renders_without_login(app_env):
     assert _submit_button(at)
     texts = _texts(at)
     # 히어로 제목·안내는 두 줄을 <br>로 직접 정한다(카톡 인앱 브라우저에서 낱말 중간 줄바꿈 방지)
-    import seminar_view as sv
-
     assert " ".join(sv.HERO_TITLE_LINES) == sm.TITLE, "히어로 두 줄을 합치면 원래 제목과 같아야 한다"
     assert "<br>".join(sv.HERO_TITLE_LINES) in texts
     assert "<br>".join(sv.HERO_SUB_LINES) in texts
+    # 안내 문구는 '학년마다 내용이 다르니 본인 학년과 이름을 쓰고 저장'으로 간다
+    assert sv.HERO_SUB_LINES == ("학년마다 내용이 조금 다릅니다.", "본인 학년과 이름을 쓰고 저장하세요.")
+    assert sv.APPLY_BUTTON == "✅ 참석 신청 저장"
     # 로그인·관리자 접속 없이 바로 신청, 다른 신청자·학생 이름은 보이지 않는다
     assert "login_name" not in [t.key for t in at.text_input]
     assert not [b for b in at.button if "관리자" in (b.label or "")]

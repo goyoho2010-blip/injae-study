@@ -2,7 +2,7 @@
 
 모바일 카톡 인앱 브라우저 폭(360·412)에서 제목·안내가 낱말 중간에서 꺾이지 않는지 본다.
 실행: LD_LIBRARY_PATH=/workspace/libs/usr/lib/x86_64-linux-gnu python3 tools/shoot_hero_fix.py
-결과: reports/2026-12-16-injae-seminar-hero-fix/*.png
+결과: reports/2026-12-16-injae-seminar-hero-center/*.png
 """
 
 from __future__ import annotations
@@ -18,11 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from tools.shoot_app_v3 import start_server  # noqa: E402
+from tools.measure_hero import MEASURE  # noqa: E402
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-OUT = ROOT.parents[1] / "reports" / "2026-12-16-injae-seminar-hero-fix"
-DATA = ROOT / ".capture-hero"
-PORT = 8641
+OUT = ROOT.parents[1] / "reports" / "2026-12-16-injae-seminar-hero-center"
+DATA = ROOT / ".capture-hero2"
+PORT = 8642
 FAKE_NOW = "2026-12-16T21:30:00"
 
 
@@ -70,6 +71,8 @@ def main() -> None:
                 page.wait_for_timeout(4500)
                 shot(page, name)
                 print(width, hero_lines(page))
+                import json
+                print(json.dumps(page.evaluate(MEASURE), ensure_ascii=False))
                 page.close()
 
             page = browser.new_page(viewport={"width": 1280, "height": 1000})
@@ -77,6 +80,8 @@ def main() -> None:
             page.wait_for_timeout(4000)
             shot(page, "04_PC_설명회신청.png")
             print("pc", hero_lines(page))
+            import json
+            print(json.dumps(page.evaluate(MEASURE), ensure_ascii=False))
             browser.close()
     finally:
         proc.terminate()

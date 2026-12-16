@@ -29,11 +29,18 @@ CSS = """
 /* 로그인 */
 .login-hero{background:linear-gradient(135deg,#0f172a,#1e2a44);border-radius:16px;color:#fff;
   padding:26px 22px;margin-bottom:14px;text-align:center;word-break:keep-all}
+/* Streamlit은 제목 글자 뒤에 '제목 링크' 아이콘(헤더 앵커)을 인라인으로 붙인다.
+   그러면 마지막 줄이 아이콘 폭까지 포함해 가운데 맞춰져 글자가 왼쪽으로 밀린다.
+   히어로 배너 안에서는 그 아이콘을 감춰 두 줄 모두 글자만으로 정중앙에 놓는다. */
+.login-hero [data-testid="stHeaderActionElements"],
+.login-hero h2 a[href^="#"],
+.hero [data-testid="stHeaderActionElements"],
+.hero h2 a[href^="#"]{display:none!important}
 /* 제목·안내는 두 줄을 <br>로 직접 정한다. keep-all이라 낱말 중간에서 꺾이지 않는다 */
 .login-hero h2{color:#fff!important;margin:6px 0 6px;font-size:26px;line-height:1.3;
-  letter-spacing:-.4px;word-break:keep-all;overflow-wrap:normal}
-.lh-kicker{font-size:11px;letter-spacing:3px;color:#fbbf24!important;font-weight:800}
-.lh-sub{font-size:13px;color:#cbd5e1!important;line-height:1.65;word-break:keep-all}
+  letter-spacing:-.4px;word-break:keep-all;overflow-wrap:normal;text-align:center}
+.lh-kicker{font-size:11px;letter-spacing:3px;color:#fbbf24!important;font-weight:800;text-align:center}
+.lh-sub{font-size:13px;color:#cbd5e1!important;line-height:1.65;word-break:keep-all;text-align:center}
 
 /* 카드·섹션 */
 .panel{background:#fff;border:1px solid #dde5f1;border-radius:13px;padding:14px 16px;

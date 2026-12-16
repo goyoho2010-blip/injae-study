@@ -69,7 +69,7 @@ def main() -> None:
             page.wait_for_timeout(500)
             shot(page, "02_폰_설명회신청_작성.png")
 
-            page.get_by_role("button", name="참석 신청 접수").click()
+            page.get_by_role("button", name="참석 신청 저장").click()
             page.wait_for_timeout(3500)
             shot(page, "03_폰_설명회신청_완료.png")
 
