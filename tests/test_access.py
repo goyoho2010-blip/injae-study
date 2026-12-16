@@ -22,6 +22,11 @@ def test_route_decision():
     assert gate.decide_route(None, True) == gate.ROUTE_ADMIN
     assert gate.decide_route(None, False) == gate.ROUTE_STUDENT_FIRST
     assert gate.decide_route(" STUDENT ", False) == gate.ROUTE_STUDENT
+    # 설명회 신청은 로그인 없이, 관리자 상태여도 학생 신청 화면이다
+    assert gate.decide_route("seminar", False) == gate.ROUTE_SEMINAR
+    assert gate.decide_route("seminar", True) == gate.ROUTE_SEMINAR
+    assert gate.decide_route("seminar_admin", False) == gate.ROUTE_SEMINAR_ADMIN
+    assert gate.decide_route(" SEMINAR_ADMIN ", True) == gate.ROUTE_SEMINAR_ADMIN
 
 
 def test_authenticate_paths(store):

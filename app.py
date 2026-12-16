@@ -1,8 +1,9 @@
-"""인재관 9to10 v3.3 — 횡성인재육성관 고등부 자습 관리 앱(독립 앱).
+"""인재관 9to10 v3.4 — 횡성인재육성관 고등부 자습 관리 앱(독립 앱).
 
 실행: streamlit run app.py
 학생: 기본 주소 → 이름 + 휴대폰 뒤 4자리 → 주간 자기주도 학습 플랜(엑셀형)·오늘 학습 시작/마감·교과 병
 원장님·강사: `?mode=admin` 또는 화면 아래 '관리자 접속' → APP_PASSWORD → 조회 전용
+설명회 참석 신청: `?mode=seminar`(로그인 없음) · 명단 `?mode=seminar_admin`(관리자 암호) 또는 관리자 화면의 설명회 탭
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ import streamlit as st
 
 import access_gate as gate
 import admin_view
+import seminar as sm
+import seminar_view
 import student_view
 import theme
 from storage import Store
@@ -39,22 +42,35 @@ def get_store(url: str, key: str, data_dir: str) -> Store:
 
 
 def main() -> None:
-    st.set_page_config(page_title=APP_TITLE, page_icon="🫙", layout="wide",
+    mode = str(st.query_params.get("mode") or "").strip().lower()
+    page_title = APP_TITLE
+    if mode == gate.ROUTE_SEMINAR:
+        page_title = f"{sm.TITLE} 참석 신청"
+    elif mode == gate.ROUTE_SEMINAR_ADMIN:
+        page_title = f"{sm.TITLE} 신청 명단"
+    st.set_page_config(page_title=page_title, page_icon="🫙", layout="wide",
                        initial_sidebar_state="collapsed")
     theme.inject(st)
 
     store = get_store(_secret("SUPABASE_URL"), _secret("SUPABASE_KEY"), str(DATA_DIR))
     app_password = _secret("APP_PASSWORD")
 
-    mode = st.query_params.get("mode")
     route = gate.decide_route(mode, gate.is_admin_authenticated())
 
-    if route == gate.ROUTE_ADMIN:
+    if route == gate.ROUTE_SEMINAR:
+        # 설명회 참석 신청 — 피클을 쓰지 않는 학생·학부모용. 로그인 없이 자기 신청만 제출한다.
+        seminar_view.render_apply(store)
+        return
+
+    if route in (gate.ROUTE_ADMIN, gate.ROUTE_SEMINAR_ADMIN):
         if not gate.is_admin_authenticated():
             gate.render_admin_password_gate(app_password)
             return
         _sidebar(store, student=None, is_admin=True)
-        admin_view.render(store)
+        if route == gate.ROUTE_SEMINAR_ADMIN:
+            seminar_view.render_admin(store, standalone=True)
+        else:
+            admin_view.render(store)
         return
 
     student = gate.current_student(store)
@@ -83,7 +99,7 @@ def _sidebar(store, student: dict | None, is_admin: bool) -> None:
             gate.logout()
             st.rerun()
         st.divider()
-        st.caption("9 to 10 v3.3 · 정규 09:00~22:50")
+        st.caption("9 to 10 v3.4 · 정규 09:00~22:50")
         st.caption("자기주도 학습 플랜 → 교과 병 → 학습 마감.")
 
 

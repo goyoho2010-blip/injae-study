@@ -360,3 +360,44 @@ def test_completion_date_written_as_iso_and_cleared_as_null(sb_store, client):
     sb_store.update_bottle("b1", total=700)                    # 다시 채우면 트로피에서 내려간다
     assert sb_store.get_bottle("b1")["completed_at"] == ""
     assert next(r for r in client.tables["study_bottles"] if r["id"] == "b1")["completed_at"] is None
+
+
+# ── 설명회 참석 신청(v3.4) — 같은 study_students 표를 빌려 쓰되 학생 조회에서는 빠진다 ──────
+
+def test_seminar_application_saved_hidden_in_study_students(sb_store, client):
+    saved = sb_store.add_seminar_application("고1 목 6시", "박학부모", "학부모 동반")
+    assert saved["id"].startswith("seminar_")
+    row = next(r for r in client.tables["study_students"] if r["id"] == saved["id"])
+    assert row["class_no"] == "__seminar_202612__" and row["active"] is False
+    assert row["grade"] == "고1 목 6시" and row["name"] == "박학부모" and row["note"] == "학부모 동반"
+    assert row["created_at"].endswith("+09:00"), "신청시각은 한국 시각 오프셋으로 남긴다"
+    assert row["schedule"] == {} and row["phone4"] == ""
+    assert any(call[0] == "insert" and call[1] == "study_students" for call in client.calls)
+
+
+def test_seminar_rows_excluded_from_student_queries_in_supabase(sb_store, client):
+    app = sb_store.add_seminar_application("고1 목 6시", "홍길동")
+    assert [s["name"] for s in sb_store.list_students(active_only=False)] == ["홍길동", "김인재"]
+    assert [s["name"] for s in sb_store.list_students(active_only=True)] == ["홍길동", "김인재"]
+    assert sb_store.get_student(app["id"]) is None
+    assert sb_store.find_student_candidates("홍길동", "") == []
+    assert sb_store.find_student_candidates("홍길동", "1234")[0]["id"] == "s1"
+    with pytest.raises(ValueError):
+        sb_store.delete_student(app["id"])          # 9 to 10 학생 삭제 함수로는 못 지운다
+    assert any(r["id"] == app["id"] for r in client.tables["study_students"])
+
+
+def test_seminar_delete_and_clear_in_supabase(sb_store, client):
+    first = sb_store.add_seminar_application("고1 목 6시", "가먼저")
+    second = sb_store.add_seminar_application("고2 목 7시30분", "나둘째")
+    assert len(sb_store.list_seminar_applications()) == 2
+    assert [a["name"] for a in sb_store.list_seminar_applications("고2 목 7시30분")] == ["나둘째"]
+    sb_store.delete_seminar_application(first["id"])
+    assert [a["id"] for a in sb_store.list_seminar_applications()] == [second["id"]]
+    with pytest.raises(ValueError):
+        sb_store.delete_seminar_application("s1")   # 9 to 10 학생은 못 지운다
+    assert sb_store.clear_seminar_applications() == 1
+    assert sb_store.list_seminar_applications() == []
+    assert [s["name"] for s in sb_store.list_students(active_only=False)] == ["홍길동", "김인재"]
+    assert [r["id"] for r in client.tables["study_students"]] == ["s1", "s2"]
+    assert len(client.tables["study_bottles"]) == 2 and len(client.tables["study_bottle_logs"]) == 2

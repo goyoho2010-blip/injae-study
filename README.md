@@ -1,4 +1,4 @@
-# 인재관 9to10 v3.3 — 횡성인재육성관 고등부 방학 자습 관리 앱
+# 인재관 9to10 v3.4 — 횡성인재육성관 고등부 방학 자습 관리 앱
 
 방학 `9 to 10` 정규 시간표(**09:00~22:50**)에 맞춰 **자기주도 학습 플랜(엑셀형 주간표)** 을 세우고,
 확정한 계획의 **교과·교재 병**에 오늘 한 만큼 차감 정산하며, **학습 시작/마감(지각)** 을 기록하는 앱입니다.
@@ -7,6 +7,24 @@
 - 대상: 횡성인재육성관 고등부(고1~고3) · 프로그램 이름 `9 to 10` · 대성학력개발연구소
 - 학습NAVI와 **별도 앱**입니다. 저장은 수파베이스(실서버) 또는 **로컬 SQLite**(개발·시험).
 - 테이블 이름은 모두 `study_`로 시작해 기존 학습NAVI 수파베이스 프로젝트를 그대로 써도 데이터가 섞이지 않습니다.
+
+## v3.4에서 바뀐 것 (v3.3 → v3.4) — 설명회 참석 신청 링크(1회용)
+
+횡성인재육성관 **'겨울방학 자기주도 학습플랜 설명회'** 참석 신청을 피클을 쓰지 않는 학생·학부모가
+카톡 링크로 바로 제출하고, 원장님이 신청자 명단을 바로 확인·정리하는 화면입니다.
+
+| 누가 | 주소 | 하는 일 |
+|---|---|---|
+| 학생·학부모 | `https://injae-study.streamlit.app/?mode=seminar` | 로그인 없이 회차(고1 목 6시 / 고2 목 7시 30분)를 고르고 이름(+선택 메모)을 적어 제출 → **본인 신청 완료 확인만** 표시(다른 신청자 이름은 보이지 않음) |
+| 원장님 | `https://injae-study.streamlit.app/?mode=seminar_admin` (관리자 암호) 또는 `?mode=admin` → **`📋 설명회 신청`** 탭 | 회차별 인원수, 전체 신청자 표(회차·이름·메모·신청시각), 복사용 텍스트, CSV 내려받기, 개별 삭제, **명단 전체 삭제(1회용 정리)** |
+
+### 데이터 — 수파베이스 SQL 추가 없이 기존 `study_students` 표를 빌려 쓴다
+- 한 신청 = `study_students` 한 줄: `id = seminar_<uuid>`, `class_no = __seminar_202612__`, `grade = 고1 목 6시` 또는 `고2 목 7시30분`, `name = 이름`, `note = 메모`, `active = False`, `created_at = 신청시각(ISO, +09:00)`.
+- **일반 9 to 10 화면에는 절대 섞이지 않는다** — `storage.list_students()`·`get_student()` 등 학생 조회·통계는 `id`가 `seminar_`로 시작하거나 `class_no == __seminar_202612__`인 행을 늘 빼고 돌려준다(명부 관리·현황·삭제 선택·본인확인 모두).
+- 신청시각은 서버가 UTC여도 한국 시각(+09:00)으로 저장하고, 수파베이스가 UTC(`+00:00`)로 돌려줘도 화면에는 한국 시각으로 보여 준다.
+- SQLite(로컬 시험)와 Supabase(실서버) 같은 동작이다.
+- **1회용 정리**: 설명회가 끝나면 원장님 화면 `🧹 명단 전체 삭제`(동의 체크 뒤에만 열림)로 설명회 신청 행만 지운다. 9 to 10 학생 명부와 학습 기록은 그대로다.
+- 파일: `seminar.py`(회차·검증·복사용 텍스트·CSV) · `seminar_view.py`(신청 화면·원장님 명단) · `storage.py`의 `add_seminar_application`·`list_seminar_applications`·`delete_seminar_application`·`clear_seminar_applications`.
 
 ## v3.3에서 바뀐 것 (v3.2 → v3.3) — 학습플랜 엑셀 업로드
 
@@ -246,8 +264,10 @@ clock.py             현재 시각(테스트용 INJAE_FAKE_NOW 주입)
 storage.py           Supabase / SQLite 저장소(병·차감·세션·설정·완독일·1줄 메모, 예전 DB 자동 마이그레이션)
 excel_service.py     명부 표준 양식 생성·업로드 파싱
 phone_utils.py       휴대폰 뒤 4자리 정규화
+seminar.py           설명회 참석 신청 — 회차 2개·검증·복사용 텍스트·CSV·신청시각(한국 시각)
+seminar_view.py      설명회 신청 화면(`?mode=seminar`)·원장님 명단(`?mode=seminar_admin` / `📋 설명회 신청` 탭)
 supabase_schema.sql  실서버 테이블(study_ 접두어)
-tests/               pytest 193개
+tests/               pytest 238개
 tools/               데모 데이터·화면 캡처 스크립트
 ```
 
@@ -274,7 +294,7 @@ INJAE_DATA_DIR=.demo-data APP_PASSWORD=2580 python3 -m streamlit run app.py
 ## 테스트
 
 ```bash
-python3 -m pytest -q     # 193 passed
+python3 -m pytest -q     # 238 passed
 ```
 
 - 날짜·시간·plan 정규화(30분 슬롯 포함), 공휴일·명절·국경일 판정
@@ -298,6 +318,22 @@ python3 -m pytest -q     # 193 passed
   요일·시간 머리글 변형 인식(`월요일`·`am8`·`08:00`·`오전 8시`), 시트 이름 변형·시트 없음·요일 열/시간 줄 빠짐·깨진 파일 오류,
   고정 칸 변조 되돌림+안내, 빈 계획 안내, 샘플 그대로 감지, 변화 견주기(diff), 적용 후 저장·교재 병 생성,
   학생 화면 다운로드/업로드/적용·확정 풀림·엑셀에 적힌 주 적용·잘못된 파일 안내, 원장 대신 올리기(작성 중 저장)
+- 설명회 참석 신청(v3.4, 테스트 19개 추가 → **238개 통과**): 회차 라벨·이름/메모 검증·한국 시각(+09:00)·복사용 텍스트·CSV(BOM),
+  `study_students`에 seminar_ 접두사·전용 class_no·active=False로 저장, 학생 조회·본인확인·숨기기·명부 삭제에서 격리,
+  개별 삭제·전체 삭제가 학생·기록을 건드리지 않음, 수파베이스 가짜 클라이언트 모드, 신청 화면(로그인 없음·본인 확인만·다른 이름 비노출·검증),
+  원장님 `?mode=seminar_admin`(암호·인원·표·텍스트·CSV·삭제)과 `?mode=admin` 설명회 탭(AppTest)
+
+## 화면 캡처 (v3.4)
+
+`reports/2026-12-16-injae-v34-seminar/` 에 있습니다(폰 390px · PC 1440px, 실제 앱을 띄워 찍음).
+
+| 파일 | 내용 |
+|---|---|
+| `01_폰_설명회신청_빈화면.png` | 폰 — 학생·학부모 신청 화면(로그인 없음, 회차 2개·이름·메모) |
+| `02_폰_설명회신청_작성.png` | 폰 — 회차 선택·이름·메모 입력 |
+| `03_폰_설명회신청_완료.png` | 폰 — 접수 완료 확인(본인 신청 내용만 표시) |
+| `04_PC_설명회명단_바로열기.png` | PC — 원장님 `?mode=seminar_admin` 명단(인원·표·복사용 텍스트·CSV·삭제) |
+| `05_PC_원장_설명회신청_탭.png` | PC — `?mode=admin` → 📋 설명회 신청 탭 |
 
 ## 화면 캡처 (v3.3)
 
@@ -412,6 +448,7 @@ LD_LIBRARY_PATH=/workspace/libs/usr/lib/x86_64-linux-gnu python3 tools/shoot_app
 7. **링크 나눠 주기**
    - 학생: `https://<앱주소>/?mode=student` (관리자 접속 버튼이 보이지 않는 학생용 주소)
    - 원장님·강사: `https://<앱주소>/?mode=admin`
+   - 설명회 참석 신청(1회용): 학생·학부모 `https://<앱주소>/?mode=seminar` · 원장님 명단 `https://<앱주소>/?mode=seminar_admin`
 
 ## 설계에서 정한 것 (추천과 이유)
 

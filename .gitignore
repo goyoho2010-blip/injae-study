@@ -20,3 +20,4 @@ venv/
 *.log
 .preview/
 .capture-v33*/
+.capture-v34*/

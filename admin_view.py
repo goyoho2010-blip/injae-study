@@ -20,6 +20,7 @@ import excel_service
 import plan_service as ps
 import planner
 import render_html as rh
+import seminar_view
 import timetable as tt
 import weekly as wk
 import weekly_excel as wkex
@@ -96,7 +97,7 @@ def _student_data(store, student: dict, week: date, today: date) -> dict:
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
                         "학생이 입력한 자기주도 학습 플랜(엑셀형)·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v3.3</span>"),
+                        "<span style='color:#cbd5e1'>9 to 10 v3.4</span>"),
                 unsafe_allow_html=True)
     _show_flash()
     students = store.list_students(active_only=True)
@@ -104,13 +105,15 @@ def render(store) -> None:
         st.markdown("<div class='warn'>등록된 학생이 없습니다. '명부 관리'에서 엑셀 명부를 올려 주세요.</div>",
                     unsafe_allow_html=True)
 
-    tabs = st.tabs(["이번 주 현황", "학생별 조회", "명부 관리"])
+    tabs = st.tabs(["이번 주 현황", "학생별 조회", "명부 관리", "📋 설명회 신청"])
     with tabs[0]:
         _overview(store, students)
     with tabs[1]:
         _detail(store, students)
     with tabs[2]:
         _roster(store)
+    with tabs[3]:
+        seminar_view.render_admin(store)
 
 
 def _overview(store, students) -> None:

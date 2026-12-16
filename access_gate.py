@@ -3,6 +3,8 @@
 - 학생: 이름 + 휴대폰 뒤 4자리 → 세션에 본인 id만 남긴다. 비밀번호 발급 없음.
 - 원장님: `APP_PASSWORD` → `?mode=admin` 또는 화면 아래 '관리자 접속'.
 - `?mode=student`는 관리자 접속 버튼조차 보이지 않게 한다(학생 링크).
+- `?mode=seminar`: 설명회 참석 신청(로그인 없음, 피클을 쓰지 않는 학생·학부모용).
+- `?mode=seminar_admin`: 관리자 암호 뒤 설명회 신청 명단만 바로 연다.
 """
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ from phone_utils import normalize_last4, normalize_name
 ROUTE_STUDENT = "student"
 ROUTE_ADMIN = "admin"
 ROUTE_STUDENT_FIRST = "student_first"
+ROUTE_SEMINAR = "seminar"
+ROUTE_SEMINAR_ADMIN = "seminar_admin"
 
 SESSION_STUDENT = "study_student_id"
 ADMIN_OK_KEY = "study_admin_ok"
@@ -40,6 +44,10 @@ def decide_route(query_mode: Any, admin_authenticated: bool) -> str:
     mode = str(query_mode or "").strip().lower()
     if mode == ROUTE_STUDENT:
         return ROUTE_STUDENT
+    if mode == ROUTE_SEMINAR:
+        return ROUTE_SEMINAR
+    if mode == ROUTE_SEMINAR_ADMIN:
+        return ROUTE_SEMINAR_ADMIN
     if admin_authenticated or mode == ROUTE_ADMIN:
         return ROUTE_ADMIN
     return ROUTE_STUDENT_FIRST
@@ -129,7 +137,7 @@ def render_admin_password_gate(expected_password: Any) -> None:
     import streamlit as st
 
     st.markdown("<div class='login-hero'><h2>9 to 10 · 원장님 화면</h2>"
-                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v3.3</div></div>", unsafe_allow_html=True)
+                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v3.4</div></div>", unsafe_allow_html=True)
     if not normalize_password(expected_password):
         mark_admin_authenticated()
         st.rerun()

@@ -32,6 +32,7 @@ from typing import Any, Iterable, Mapping
 import bottles as bt
 import plan_service as ps
 import roster_service as rs
+import seminar as sm
 from phone_utils import normalize_last4, normalize_name, only_last4
 
 PREFIX = "study_"
@@ -207,20 +208,25 @@ class Store:
             with sqlite3.connect(self.db) as conn:
                 conn.row_factory = sqlite3.Row
                 rows = [dict(r) for r in conn.execute(sql)]
-        return sorted((self._student_out(r) for r in rows),
+        # 설명회 신청 행(id=seminar_… / class_no=__seminar_202612__, active=False)은 9 to 10 명부가 아니다.
+        return sorted((self._student_out(r) for r in rows if not sm.is_seminar_row(r)),
                       key=lambda s: (s["grade"], s["class_no"], s["name"]))
 
     def get_student(self, student_id: Any) -> dict | None:
         sid = str(student_id or "")
-        if not sid:
+        if not sid or sm.is_seminar_id(sid):
             return None
         if self.mode == "Supabase":
             rows = self.sb.table(PREFIX + "students").select("*").eq("id", sid).limit(1).execute().data
-            return self._student_out(rows[0]) if rows else None
+            if not rows or sm.is_seminar_row(rows[0]):
+                return None
+            return self._student_out(rows[0])
         with sqlite3.connect(self.db) as conn:
             conn.row_factory = sqlite3.Row
             row = conn.execute("SELECT * FROM study_students WHERE id=?", (sid,)).fetchone()
-        return self._student_out(dict(row)) if row else None
+        if row is None or sm.is_seminar_row(dict(row)):
+            return None
+        return self._student_out(dict(row))
 
     def find_student_candidates(self, name: Any, last4: Any) -> list[dict]:
         """이름 + 뒤 4자리로 찾는다. 같은 이름·같은 4자리는 후보가 여럿일 수 있다."""
@@ -926,6 +932,96 @@ class Store:
                     " updated_at=excluded.updated_at",
                     (sid, _json(clean), _now()))
         return clean
+
+    # ── 설명회 참석 신청(1회용) — study_students 표를 빌려 쓴다 ──────────────
+    @staticmethod
+    def _seminar_out(row: Mapping) -> dict:
+        out = dict(row)
+        out["id"] = str(out.get("id") or "")
+        out["name"] = str(out.get("name") or "").strip()
+        out["grade"] = str(out.get("grade") or "").strip()
+        out["note"] = str(out.get("note") or "").strip()
+        out["created_at"] = str(out.get("created_at") or "")
+        out["session_label"] = sm.grade_label(out["grade"])
+        return out
+
+    def add_seminar_application(self, grade: Any, name: Any, note: Any = "") -> dict:
+        """설명회 참석 신청 한 건 저장. id=seminar_… · class_no=__seminar_202612__ · active=False."""
+        clean = sm.clean_application(grade, name, note)
+        record = {
+            "id": sm.ID_PREFIX + uuid.uuid4().hex,
+            "name": clean["name"], "school": "", "grade": clean["grade"],
+            "class_no": sm.CLASS_NO, "phone4": "", "schedule": {},
+            "active": False, "note": clean["note"], "created_at": sm.now_stamp(),
+        }
+        if self.mode == "Supabase":
+            self.sb.table(PREFIX + "students").insert(dict(record)).execute()
+        else:
+            with sqlite3.connect(self.db) as conn:
+                conn.execute(
+                    "INSERT INTO study_students"
+                    "(id,name,school,grade,class_no,phone4,schedule,active,note,created_at)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (record["id"], record["name"], "", record["grade"], sm.CLASS_NO, "",
+                     _json({}), 0, record["note"], record["created_at"]))
+        return self._seminar_out(record)
+
+    def list_seminar_applications(self, grade: Any = None) -> list[dict]:
+        """설명회 신청만 — 신청 시각 오름차순. grade를 주면 그 회차만."""
+        if self.mode == "Supabase":
+            rows = self.sb.table(PREFIX + "students").select("*").execute().data or []
+        else:
+            with sqlite3.connect(self.db) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = [dict(r) for r in conn.execute("SELECT * FROM study_students")]
+        apps = [self._seminar_out(r) for r in rows if sm.is_seminar_row(r)]
+        if grade:
+            session = sm.session_for(grade)
+            want = session["grade"] if session else str(grade).strip()
+            apps = [a for a in apps
+                    if a["grade"] == want
+                    or (sm.session_for(a["grade"]) or {}).get("grade") == want]
+        apps.sort(key=lambda a: (sm.created_sort_key(a["created_at"]), a["id"]))
+        return apps
+
+    def delete_seminar_application(self, app_id: Any) -> dict:
+        """설명회 신청 한 건 지우기. 9 to 10 학생(id)은 이 함수로 못 지운다(delete_student를 쓴다)."""
+        aid = str(app_id or "").strip()
+        if not aid:
+            raise ValueError("지울 신청을 골라 주세요.")
+        if self.mode == "Supabase":
+            rows = (self.sb.table(PREFIX + "students").select("*").eq("id", aid)
+                    .limit(1).execute().data or [])
+            found = rows[0] if rows else None
+        else:
+            with sqlite3.connect(self.db) as conn:
+                conn.row_factory = sqlite3.Row
+                row = conn.execute("SELECT * FROM study_students WHERE id=?", (aid,)).fetchone()
+            found = dict(row) if row else None
+        if not found or not sm.is_seminar_row(found):
+            raise ValueError("설명회 신청 명단에서 그 신청을 찾지 못했습니다(이미 지워졌을 수 있습니다).")
+        app = self._seminar_out(found)
+        if self.mode == "Supabase":
+            self.sb.table(PREFIX + "students").delete().eq("id", aid).execute()
+        else:
+            with sqlite3.connect(self.db) as conn:
+                conn.execute("DELETE FROM study_students WHERE id=?", (aid,))
+        return app
+
+    def clear_seminar_applications(self) -> int:
+        """설명회 신청 명단 전체 삭제(1회용 정리). 9 to 10 학생 명부·기록은 건드리지 않는다."""
+        apps = self.list_seminar_applications()
+        if not apps:
+            return 0
+        if self.mode == "Supabase":
+            self.sb.table(PREFIX + "students").delete().eq("class_no", sm.CLASS_NO).execute()
+            for app in self.list_seminar_applications():   # class_no가 달라도 seminar_ 접두사면 함께
+                self.sb.table(PREFIX + "students").delete().eq("id", app["id"]).execute()
+        else:
+            with sqlite3.connect(self.db) as conn:
+                conn.execute("DELETE FROM study_students WHERE class_no=? OR id LIKE ?",
+                             (sm.CLASS_NO, sm.ID_PREFIX + "%"))
+        return len(apps)
 
     # ── 보조 ─────────────────────────────────────────────────────────
     def health(self) -> dict:
