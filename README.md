@@ -26,6 +26,11 @@
 - **1회용 정리**: 설명회가 끝나면 원장님 화면 `🧹 명단 전체 삭제`(동의 체크 뒤에만 열림)로 설명회 신청 행만 지운다. 9 to 10 학생 명부와 학습 기록은 그대로다.
 - 파일: `seminar.py`(회차·검증·복사용 텍스트·CSV) · `seminar_view.py`(신청 화면·원장님 명단) · `storage.py`의 `add_seminar_application`·`list_seminar_applications`·`delete_seminar_application`·`clear_seminar_applications`.
 
+### 히어로 배너 두 줄 정렬 (2026-12-16 수정)
+- 모바일 카톡 인앱 브라우저에서 제목이 `겨울방학 자기주도 학습플랜 설명/회`, 안내가 `…바로 접수됩/니다.`처럼 낱말 중간에서 꺾이던 것을 고쳤다.
+- 제목 `겨울방학 자기주도<br>학습플랜 설명회`, 안내 `참석하실 회차를 고르고 이름을 적어 주세요.<br>제출하면 바로 접수됩니다.`로 **줄을 직접 정하고**(`seminar_view.HERO_TITLE_LINES`·`HERO_SUB_LINES`), `.login-hero`에 `word-break:keep-all`을 걸었다.
+- 폰 폭에서는 제목 21px·안내 12.5px로 줄여 360·390·412px 어느 폭에서도 두 줄이 넘치지 않는다(PC는 26px·13px 그대로).
+
 ## v3.3에서 바뀐 것 (v3.2 → v3.3) — 학습플랜 엑셀 업로드
 
 천명님 요청: *"9to10프로그램을 학습플랜을 엑셀로 입력해서 업로드하면 반영되도록 해줘.

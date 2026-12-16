@@ -213,7 +213,12 @@ def test_seminar_apply_page_renders_without_login(app_env):
     assert [t.key for t in at.text_input] == ["seminar_name", "seminar_note"]
     assert _submit_button(at)
     texts = _texts(at)
-    assert "겨울방학 자기주도 학습플랜 설명회" in texts
+    # 히어로 제목·안내는 두 줄을 <br>로 직접 정한다(카톡 인앱 브라우저에서 낱말 중간 줄바꿈 방지)
+    import seminar_view as sv
+
+    assert " ".join(sv.HERO_TITLE_LINES) == sm.TITLE, "히어로 두 줄을 합치면 원래 제목과 같아야 한다"
+    assert "<br>".join(sv.HERO_TITLE_LINES) in texts
+    assert "<br>".join(sv.HERO_SUB_LINES) in texts
     # 로그인·관리자 접속 없이 바로 신청, 다른 신청자·학생 이름은 보이지 않는다
     assert "login_name" not in [t.key for t in at.text_input]
     assert not [b for b in at.button if "관리자" in (b.label or "")]

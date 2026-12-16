@@ -18,6 +18,16 @@ SEMINAR_DONE = "seminar_done"
 SEMINAR_FLASH = "seminar_flash"
 SEMINAR_ADMIN_GEN = "seminar_admin_gen"     # 삭제 뒤 선택칸·동의 체크를 새로 그리는 번호
 
+# 히어로 배너의 줄은 화면에서 직접 정한다. 모바일 카톡 인앱 브라우저에서
+# '설명 / 회', '접수됩 / 니다.'처럼 낱말 중간에서 꺾이던 것을 막는다.
+HERO_TITLE_LINES = ("겨울방학 자기주도", "학습플랜 설명회")
+HERO_SUB_LINES = ("참석하실 회차를 고르고 이름을 적어 주세요.", "제출하면 바로 접수됩니다.")
+
+
+def _hero_lines(lines: tuple[str, ...]) -> str:
+    """줄 목록을 escape해 <br>로 이어 붙인다(제목·안내 문구 공통)."""
+    return "<br>".join(esc(line) for line in lines)
+
 
 # ── 학생·학부모용 ────────────────────────────────────────────────────
 def render_apply(store) -> None:
@@ -26,8 +36,8 @@ def render_apply(store) -> None:
     st.markdown(
         "<div class='login-hero'>"
         f"<div class='lh-kicker'>{esc(sm.ORGANIZER)} · 겨울방학</div>"
-        f"<h2>{esc(sm.TITLE)}</h2>"
-        "<div class='lh-sub'>참석하실 회차를 고르고 이름을 적어 주세요. 제출하면 바로 접수됩니다.</div>"
+        f"<h2>{_hero_lines(HERO_TITLE_LINES)}</h2>"
+        f"<div class='lh-sub'>{_hero_lines(HERO_SUB_LINES)}</div>"
         "</div>",
         unsafe_allow_html=True)
 

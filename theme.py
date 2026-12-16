@@ -28,10 +28,12 @@ CSS = """
 
 /* 로그인 */
 .login-hero{background:linear-gradient(135deg,#0f172a,#1e2a44);border-radius:16px;color:#fff;
-  padding:26px 22px;margin-bottom:14px;text-align:center}
-.login-hero h2{color:#fff!important;margin:6px 0 4px;font-size:26px}
+  padding:26px 22px;margin-bottom:14px;text-align:center;word-break:keep-all}
+/* 제목·안내는 두 줄을 <br>로 직접 정한다. keep-all이라 낱말 중간에서 꺾이지 않는다 */
+.login-hero h2{color:#fff!important;margin:6px 0 6px;font-size:26px;line-height:1.3;
+  letter-spacing:-.4px;word-break:keep-all;overflow-wrap:normal}
 .lh-kicker{font-size:11px;letter-spacing:3px;color:#fbbf24!important;font-weight:800}
-.lh-sub{font-size:13px;color:#cbd5e1!important}
+.lh-sub{font-size:13px;color:#cbd5e1!important;line-height:1.65;word-break:keep-all}
 
 /* 카드·섹션 */
 .panel{background:#fff;border:1px solid #dde5f1;border-radius:13px;padding:14px 16px;
@@ -450,6 +452,9 @@ col.wk-c-time{width:80px}
   .brand-app{display:none}
   .brand-left img.logo-hwang{height:28px}
   .brand-right img.logo-daesung{height:22px}
+  .login-hero{padding:22px 14px}
+  .login-hero h2{font-size:21px;line-height:1.32;letter-spacing:-.6px}
+  .lh-sub{font-size:12.5px;line-height:1.6}
   .hero-logo img{height:34px}
   .hero-logo2 img{height:20px;margin-top:4px}
   .wk-h1{font-size:15px;letter-spacing:0}
