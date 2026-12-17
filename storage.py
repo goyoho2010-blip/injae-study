@@ -26,11 +26,14 @@ import json
 import os
 import sqlite3
 import uuid
-from datetime import date, datetime
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Mapping
 
 import bottles as bt
+import calendar_kr
 import plan_service as ps
+import planner
 import roster_service as rs
 import seminar as sm
 from phone_utils import normalize_last4, normalize_name, only_last4
@@ -106,6 +109,25 @@ def _sql_range(sql: str, params: list, column: str, start_iso: str, end_iso: str
         sql += f" AND {column}<=?"
         params.append(end_iso)
     return sql, params
+
+
+def _chunks(values: list, size: int) -> Iterable[list]:
+    """긴 목록을 size개씩 — `.in_()`·SQL IN 목록이 지나치게 길어지지 않게 나눈다."""
+    for start in range(0, len(values), size):
+        yield values[start:start + size]
+
+
+def _by_student(rows: Iterable[Mapping]) -> dict[str, list[dict]]:
+    """여러 학생의 행을 student_id별로 나눈다(조회 순서는 그대로 둔다)."""
+    out: dict[str, list[dict]] = {}
+    for row in rows or []:
+        out.setdefault(str(row.get("student_id") or ""), []).append(dict(row))
+    return out
+
+
+def _within(iso: str, start: str, end: str) -> bool:
+    """날짜가 범위 안인가 — 비어 있는 쪽은 조건을 걸지 않는다(조회 규칙과 같다)."""
+    return (not start or iso >= start) and (not end or iso <= end)
 
 
 class Store:
@@ -648,13 +670,24 @@ class Store:
             with sqlite3.connect(self.db) as conn:
                 conn.row_factory = sqlite3.Row
                 rows = [dict(r) for r in conn.execute(sql, (sid,))]
-        logs = self.list_bottle_logs(sid)
+        return self._bottles_from_rows(rows, self.list_bottle_logs(sid), include_archived)
+
+    @staticmethod
+    def _bottles_from_rows(rows: Iterable[Mapping], logs: Iterable[Mapping],
+                           include_archived: bool = False) -> list[dict]:
+        """병 행 + 차감 기록 → 차감 합계·잔량·마지막 차감일이 붙은 병 목록.
+
+        `list_bottles`(학생 1명)와 `overview_bundle`(학생 전원)이 **같은 계산**을 쓰도록
+        한 곳에 모았다. 병은 만든 순서(created_at)대로, 보관(archived)된 병은 빼고 돌려준다.
+        """
+        kept = [dict(r) for r in rows or [] if include_archived or not r.get("archived")]
+        kept.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("id") or "")))
         by_bottle: dict[str, list[dict]] = {}
-        for log in logs:
-            by_bottle.setdefault(str(log.get("bottle_id")), []).append(log)
+        for log in logs or []:
+            by_bottle.setdefault(str(log.get("bottle_id") or ""), []).append(log)
         out = []
-        for row in rows:
-            bottle = self._bottle_out(row)
+        for row in kept:
+            bottle = Store._bottle_out(row)
             own = by_bottle.get(bottle["id"], [])
             deducted = sum(max(0, _int(x.get("amount"))) for x in own)
             bottle["deducted"] = deducted
@@ -781,13 +814,17 @@ class Store:
             with sqlite3.connect(self.db) as conn:
                 conn.row_factory = sqlite3.Row
                 rows = [dict(r) for r in conn.execute(sql, params)]
-        out = []
-        for row in rows:
-            item = dict(row)
-            item["amount"] = _int(item.get("amount"))
-            item["date"] = ps.date_key(item.get("date"))
-            out.append(item)
-        return out
+        return [self._log_out(row) for row in rows]
+
+    @staticmethod
+    def _log_out(row: Mapping) -> dict:
+        """차감 기록 한 줄 — 수치·날짜를 화면이 바로 쓰는 모양으로."""
+        item = dict(row)
+        item["student_id"] = str(item.get("student_id") or "")
+        item["bottle_id"] = str(item.get("bottle_id") or "")
+        item["amount"] = _int(item.get("amount"))
+        item["date"] = ps.date_key(item.get("date"))
+        return item
 
     def delete_last_bottle_log(self, student_id: Any, bottle_id: Any, day: Any) -> str | None:
         """'방금 차감 취소' — 그 날 그 교재의 마지막 한 줄만 지운다."""
@@ -932,6 +969,175 @@ class Store:
                     " updated_at=excluded.updated_at",
                     (sid, _json(clean), _now()))
         return clean
+
+    # ── 원장님 전체 현황 — 학생 전원을 표마다 한 번씩만 읽는다 ────────────────
+    #
+    # 예전 `_overview`는 학생 1명마다 7~10번(설정·플랜·고정·교재·차감기록×2·오늘세션·120일 세션)
+    # 수파베이스에 차례로 물었다. 47명이면 500번이 넘는 HTTP 요청이 순서대로 쌓여 화면이
+    # 몇 분씩 멈췄다. 여기서는 **표 6개만** 읽고 student_id별로 메모리에서 나눈다(병렬 조회).
+    BATCH_PAGE = 1000       # 수파베이스 PostgREST가 한 번에 돌려주는 최대 행 수(db-max-rows)
+    BATCH_IDS = 100         # `.in_()` 목록 길이 — URL이 길어지지 않게 나누는 단위
+
+    def overview_bundle(self, students: Iterable[Mapping], week: Any, today: Any) -> dict[str, dict]:
+        """원장님 전체 현황 — 학생 전원의 자료를 표 6개 조회로 만든다.
+
+        돌려주는 모양은 예전 `admin_view._student_data`와 같다:
+        `{학생 id: settings·plan·bottles·logs·session·today_logs·sessions·all_logs·
+        trophies·streak·summary}`. 값도 같도록 계산은 기존 함수(`_bottles_from_rows`·
+        `bt.decorate`·`bt.streak`·`planner.week_summary` 등)를 그대로 쓴다.
+
+        - 설정·📌 고정·주간 플랜(고정 대체값 찾기까지)·교재 병·차감 기록·최근 120일 세션 = 6회
+        - 차감 기록은 학생 전원의 **전 기간**을 읽어 병 잔량과 이번 주·오늘 기록을 모두 여기서 만든다.
+        - 행이 1,000개를 넘으면 `.range()`로 이어 읽고, 학생이 많으면 `.in_()` 목록을 나눠 읽는다.
+        """
+        records = [dict(s) for s in students or [] if str(s.get("id") or "")]
+        ids = [str(s["id"]) for s in records]
+        if not ids:
+            return {}
+        today_date = ps.parse_date(today) or date.today()
+        today_iso = today_date.isoformat()
+        week_first = ps.week_start(week)
+        week_key = week_first.isoformat() if week_first else ""
+        week_last = (week_first + timedelta(days=6)).isoformat() if week_first else ""
+        session_start = (today_date - timedelta(days=120)).isoformat()
+
+        settings_rows, fixed_rows, plan_rows, bottle_rows, log_rows, session_rows = self._gather([
+            lambda: self._batch_rows("settings", "student_id,settings", ids, ("student_id",)),
+            lambda: self._batch_rows("fixed_schedules", "student_id,fixed", ids, ("student_id",)),
+            lambda: self._batch_rows("week_plans", "student_id,week_start,plan", ids,
+                                     ("week_start", "student_id")),
+            lambda: self._batch_rows("bottles", "*", ids, ("created_at", "id")),
+            lambda: self._batch_rows("bottle_logs", "*", ids, ("date", "created_at", "id")),
+            lambda: self._batch_rows("day_sessions", "*", ids, ("date", "student_id"),
+                                     start=session_start, end=today_iso, date_column="date"),
+        ])
+
+        settings_by = {str(r.get("student_id") or ""): bt.normalize_settings(_loads(r.get("settings"), {}))
+                       for r in settings_rows}
+        # 이 표에 행이 있는 학생은 '기록된 고정'(null=고정 없음)이 우선 — attach_fixed와 같은 규칙
+        fixed_by = {str(r.get("student_id") or ""): ps.normalize_fixed(_loads(r.get("fixed"), None))
+                    for r in fixed_rows}
+        plans_by: dict[str, dict[str, dict]] = {}
+        for row in plan_rows:
+            sid = str(row.get("student_id") or "")
+            key = ps.date_key(row.get("week_start"))
+            if sid and key:
+                # 정규화는 그 주 plan을 꺼낼 때만 — 지난 주들은 📌 고정만 보면 된다.
+                plans_by.setdefault(sid, {})[key] = _loads(row.get("plan"), {})
+        bottles_by = _by_student(bottle_rows)
+        logs_by = _by_student(log_rows)
+        sessions_by = _by_student(session_rows)
+
+        bundle: dict[str, dict] = {}
+        for student in records:
+            sid = str(student["id"])
+            settings = settings_by.get(sid) or bt.normalize_settings(None)
+            plan = self._plan_with_fixed(plans_by.get(sid) or {}, week_key,
+                                         known=sid in fixed_by, fixed=fixed_by.get(sid))
+            all_logs = [self._log_out(row) for row in logs_by.get(sid, [])]
+            bottles = bt.decorate(self._bottles_from_rows(bottles_by.get(sid, []), all_logs),
+                                  today_date, settings, closed=calendar_kr.is_closed)
+            sessions = [self._session_out(row) for row in sessions_by.get(sid, [])]
+            session = next((row for row in sessions if row["date"] == today_iso), None)
+            bundle[sid] = {
+                "settings": settings,
+                "plan": plan,
+                "bottles": bottles,
+                "logs": [r for r in all_logs if _within(r["date"], week_key, week_last)],
+                "session": session,
+                "today_logs": [r for r in all_logs if _within(r["date"], today_iso, today_iso)],
+                "sessions": sessions,
+                "all_logs": all_logs,
+                "trophies": bt.trophies(bottles),
+                "streak": bt.streak(sessions, today_date, closed=calendar_kr.is_closed),
+                "summary": planner.week_summary(plan, week_first or today_date),
+            }
+        return bundle
+
+    @staticmethod
+    def _plan_with_fixed(plans: Mapping[str, dict], week_key: str, known: bool, fixed: Any) -> dict:
+        """그 주 plan에 📌 고정을 붙인다 — `get_plan_full`/`attach_fixed`와 같은 규칙.
+
+        `plans`는 그 학생의 주별 plan 전부({week_start: plan(저장된 그대로)}) — 고정 시각표에
+        기록이 없는 학생은 예전처럼 '고정이 들어 있는 가장 최근 주'를 대신 쓴다.
+        """
+        raw = plans.get(week_key) if week_key in plans else None
+        plan = ps.normalize_plan(raw if isinstance(raw, Mapping) else ps.default_plan())
+        if known:
+            plan["timetable"]["fixed"] = fixed
+            return plan
+        if not plan["timetable"].get("fixed"):
+            for key in sorted(plans, reverse=True):
+                stored = plans[key] if isinstance(plans.get(key), Mapping) else {}
+                candidate = ps.normalize_fixed((stored.get("timetable") or {}).get("fixed"))
+                if candidate:
+                    plan["timetable"]["fixed"] = candidate
+                    break
+        return plan
+
+    def _gather(self, jobs: list) -> list:
+        """서로 독립인 조회를 병렬로 — 표 6개를 동시에 읽어 기다리는 시간을 겹친다.
+
+        실서버(수파베이스)에서만 병렬로 돌리고 로컬 SQLite는 순서대로 읽는다(개발·시험이 단순해진다).
+        스레드 쪽 문제로 실패하면 한 번 더 순차로 읽는다(읽기 전용이라 안전하다).
+        """
+        if self.mode != "Supabase" or len(jobs) < 2:
+            return [job() for job in jobs]
+        try:
+            with ThreadPoolExecutor(max_workers=min(6, len(jobs))) as pool:
+                return [future.result() for future in [pool.submit(job) for job in jobs]]
+        except Exception:  # noqa: BLE001 - 스레드에서 못 돌면 순차로 다시 읽는다
+            return [job() for job in jobs]
+
+    def _batch_rows(self, table: str, columns: str, ids: list[str], order: tuple[str, ...] = (),
+                    start: Any = None, end: Any = None, date_column: str = "") -> list[dict]:
+        """여러 학생의 한 표를 한 번에 읽는다(행이 많으면 1,000행씩 이어서).
+
+        `columns`는 수파베이스 select 문법 그대로 — SQLite 조회에도 같은 글자를 그대로 쓴다.
+        """
+        if not ids:
+            return []
+        start_iso, end_iso = _range_edges(start, end) if date_column else ("", "")
+        rows: list[dict] = []
+        for chunk in _chunks(ids, self.BATCH_IDS):
+            if self.mode == "Supabase":
+                rows.extend(self._sb_pages(table, columns, chunk, order, date_column,
+                                           start_iso, end_iso))
+            else:
+                rows.extend(self._sql_batch(table, columns, chunk, order, date_column,
+                                            start_iso, end_iso))
+        return rows
+
+    def _sb_pages(self, table: str, columns: str, ids: list[str], order: tuple[str, ...],
+                  date_column: str, start_iso: str, end_iso: str) -> list[dict]:
+        """`.in_()` + `.range()` 페이지네이션 — db-max-rows(기본 1,000)에 잘리지 않게."""
+        out: list[dict] = []
+        offset = 0
+        while True:
+            query = self.sb.table(PREFIX + table).select(columns).in_("student_id", ids)
+            if date_column:
+                query = _filter_range(query, date_column, start_iso, end_iso)
+            for column in order:
+                query = query.order(column)
+            page = query.range(offset, offset + self.BATCH_PAGE - 1).execute().data or []
+            out.extend(page)
+            if len(page) < self.BATCH_PAGE:
+                return out
+            offset += self.BATCH_PAGE
+
+    def _sql_batch(self, table: str, columns: str, ids: list[str], order: tuple[str, ...],
+                   date_column: str, start_iso: str, end_iso: str) -> list[dict]:
+        """SQLite 쪽 같은 일괄 조회 — IN 목록 + 날짜 범위 + 정렬."""
+        marks = ",".join("?" for _ in ids)
+        sql = f"SELECT {columns} FROM {PREFIX}{table} WHERE student_id IN ({marks})"
+        params: list[Any] = list(ids)
+        if date_column:
+            sql, params = _sql_range(sql, params, date_column, start_iso, end_iso)
+        if order:
+            sql += " ORDER BY " + ", ".join(order)
+        with sqlite3.connect(self.db) as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(r) for r in conn.execute(sql, params)]
 
     # ── 설명회 참석 신청(1회용) — study_students 표를 빌려 쓴다 ──────────────
     @staticmethod

@@ -9,10 +9,15 @@ from __future__ import annotations
 
 import sys
 import types
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
+import bottles as bt
+import calendar_kr
+import plan_service as ps
+import planner
+import timetable as tt
 from storage import Store
 
 
@@ -53,6 +58,7 @@ class FakeQuery:
         self.op = "select"
         self.filters: list[tuple] = []
         self.payload = None
+        self.window: tuple[int, int] | None = None
 
     # ── 조회·조건 ──
     def select(self, columns: str = "*", **_kw):
@@ -78,6 +84,11 @@ class FakeQuery:
         return self
 
     def order(self, *_a, **_k):
+        return self
+
+    def range(self, start: int, end: int):
+        """실서버처럼 'start~end(포함)' 구간만 — 1,000행 페이지네이션을 흐즈낸다."""
+        self.window = (int(start), int(end))
         return self
 
     def limit(self, _n):
@@ -137,7 +148,11 @@ class FakeQuery:
         hit = [row for row in rows if self._match(row)]
 
         if self.op == "select":
-            return FakeResponse([dict(row) for row in hit])
+            rows = hit
+            if self.window:
+                first, last = self.window
+                rows = rows[first:last + 1]
+            return FakeResponse([dict(row) for row in rows])
         if self.op == "delete":
             self.client.tables[self.table] = [row for row in rows if not self._match(row)]
             return FakeResponse([dict(row) for row in hit])
@@ -401,3 +416,128 @@ def test_seminar_delete_and_clear_in_supabase(sb_store, client):
     assert [s["name"] for s in sb_store.list_students(active_only=False)] == ["홍길동", "김인재"]
     assert [r["id"] for r in client.tables["study_students"]] == ["s1", "s2"]
     assert len(client.tables["study_bottles"]) == 2 and len(client.tables["study_bottle_logs"]) == 2
+
+
+# ── 2026-12-17 원장님 화면 속도 — 학생 전원을 표 단위로 한 번에(일괄 조회) ──────────────
+#
+# 예전 `_overview`는 학생 1명마다 7~9번씩 방법을 바꿔 물었다(N+1). 47명이면 300번이 넘는
+# HTTP 요청이 순서대로 쌓여 화면이 멈췄다. 이제는 표 6개만 읽고 student_id별로 메모리에서 나눈다.
+
+WEEK = date(2026, 12, 14)
+TODAY = date(2026, 12, 17)
+PINNED = tt.pin(tt.set_hours(ps.default_plan(), WEEK, "1", "math", "마플"), WEEK)["timetable"]["fixed"]
+
+
+def _class_of_47(client, count: int = 47) -> None:
+    """원장님 화면 규모의 반 하나 — 학생 count명과 이번 주 기록·고정·설정·완독·옛 세션."""
+    client.tables.clear()
+    students, bottles, logs, sessions, plans, settings, fixed = [], [], [], [], [], [], []
+    for index in range(count):
+        sid = f"s{index:03d}"
+        students.append({"id": sid, "name": f"학생{index:02d}", "school": "횡성고",
+                         "grade": "고1" if index % 2 else "고2", "class_no": f"{index % 3 + 1}-1",
+                         "phone4": f"{1000 + index}", "schedule": {}, "active": True, "note": "",
+                         "created_at": "2026-12-01T09:00:00+09:00"})
+        settings.append({"student_id": sid,
+                         "settings": {"start_time": "08:30"} if index % 5 == 0 else {}})
+        bottles.append({"id": f"b{sid}", "student_id": sid, "subject": "math", "textbook": "마플",
+                        "unit": "문항", "total": 100 + index,
+                        "created_at": "2026-12-01T09:00:00+09:00", "archived": False,
+                        "paused_until": None, "completed_at": None})
+        for day, amount in (("2026-12-15", 10), ("2026-12-16", 15), ("2026-12-17", 5)):
+            logs.append({"id": f"l{sid}{day[-2:]}", "student_id": sid, "bottle_id": f"b{sid}",
+                         "date": day, "amount": amount, "memo": "",
+                         "created_at": f"{day}T22:00:00+09:00"})
+        sessions.append({"id": f"d{sid}17", "student_id": sid, "date": "2026-12-17",
+                         "started_at": "08:20", "start_deadline": "09:00",
+                         "start_late": index % 3 == 0, "start_late_min": 0, "closed_at": "",
+                         "close_deadline": "22:50", "close_late": False, "close_late_min": 0,
+                         "close_pct": 0, "close_memo": ""})
+        sessions.append({"id": f"d{sid}16", "student_id": sid, "date": "2026-12-16",
+                         "started_at": "09:00", "start_deadline": "09:00", "start_late": False,
+                         "start_late_min": 0, "closed_at": "22:50", "close_deadline": "22:50",
+                         "close_late": False, "close_late_min": 0, "close_pct": 100,
+                         "close_memo": "복습"})
+        # 120일 창 밖(6월) 기록 — 읽지 않아야 한다
+        sessions.append({"id": f"d{sid}old", "student_id": sid, "date": "2026-06-01",
+                         "started_at": "09:00", "start_deadline": "09:00", "start_late": False,
+                         "start_late_min": 0, "closed_at": "22:50", "close_deadline": "22:50",
+                         "close_late": False, "close_late_min": 0, "close_pct": 100,
+                         "close_memo": ""})
+        plans.append({"id": f"p{sid}", "student_id": sid, "week_start": "2026-12-14",
+                      "plan": {"slots": {"2026-12-14": [{"start": "09:00", "end": "10:00",
+                                                          "subject": "math", "textbook": "마플",
+                                                          "goal": ""}]}}})
+        if index % 4 == 1:      # 고정 시각표에 기록이 있는 학생
+            fixed.append({"student_id": sid, "fixed": dict(PINNED)})
+    client.seed("study_students", students)
+    client.seed("study_settings", settings)
+    client.seed("study_fixed_schedules", fixed)
+    client.seed("study_bottles", bottles)
+    client.seed("study_bottle_logs", logs)
+    client.seed("study_day_sessions", sessions)
+    client.seed("study_week_plans", plans)
+
+
+def _expected(store, student: dict, week: date = WEEK, today: date = TODAY) -> dict:
+    """학생 1명을 **예전처럼 하나씩** 읽은 기준값 — 일괄 조회와 견줄 대조군."""
+    settings = store.get_settings(student["id"])
+    plan = store.get_plan_full(student["id"], week)
+    bottles = bt.decorate(store.list_bottles(student["id"]), today, settings,
+                          closed=calendar_kr.is_closed)
+    sessions = store.list_sessions(student["id"], today - timedelta(days=120), today)
+    return {"settings": settings, "plan": plan, "bottles": bottles,
+            "logs": store.list_bottle_logs(student["id"], week, week + timedelta(days=6)),
+            "session": store.get_session(student["id"], today),
+            "today_logs": store.list_bottle_logs(student["id"], today, today),
+            "sessions": sessions, "all_logs": store.list_bottle_logs(student["id"]),
+            "trophies": bt.trophies(bottles),
+            "streak": bt.streak(sessions, today, closed=calendar_kr.is_closed),
+            "summary": planner.week_summary(plan, week)}
+
+
+def test_overview_bundle_equals_one_by_one_reads(sb_store, client):
+    _class_of_47(client)
+    active = sb_store.list_students(active_only=True)
+    assert len(active) == 47
+
+    bundle = sb_store.overview_bundle(active, WEEK, TODAY)
+    assert set(bundle) == {student["id"] for student in active}
+    for student in active:
+        assert bundle[student["id"]] == _expected(sb_store, student), student["name"]
+
+
+def test_overview_bundle_asks_each_table_once_for_47_students(sb_store, client):
+    """N+1 제거 — 학생 수가 아니라 표 수만큼만 묻는다(예전에는 329번)."""
+    _class_of_47(client)
+    active = sb_store.list_students(active_only=True)
+    client.calls.clear()
+    sb_store.overview_bundle(active, WEEK, TODAY)
+
+    selects = [call for call in client.calls if call[0] == "select"]
+    assert len(selects) <= 8, f"학생 47명에 {len(selects)}번 질의 — 표 단위로 묶여야 한다"
+    assert {call[1] for call in selects} == {
+        "study_settings", "study_fixed_schedules", "study_week_plans", "study_bottles",
+        "study_bottle_logs", "study_day_sessions"}
+
+
+def test_overview_bundle_pages_past_thousand_rows(sb_store, client):
+    """수파베이스 1,000행 제한 — 차감 기록이 1,200줄이면 두 번에 나눠 읽고도 합계가 맞아야."""
+    client.tables.clear()
+    client.seed("study_students", [dict(STUDENT)])
+    client.seed("study_bottles", [{"id": "b1", "student_id": "s1", "subject": "math",
+                                   "textbook": "마플", "unit": "문항", "total": 2000,
+                                   "created_at": "2026-12-01T09:00:00+09:00", "archived": False,
+                                   "paused_until": None, "completed_at": None}])
+    client.seed("study_bottle_logs", [
+        {"id": f"l{index:05d}", "student_id": "s1", "bottle_id": "b1", "date": "2026-12-15",
+         "amount": 1, "memo": "", "created_at": f"2026-12-15T22:00:{index % 60:02d}+09:00"}
+        for index in range(1200)])
+    client.calls.clear()
+
+    bundle = sb_store.overview_bundle([sb_store.get_student("s1")], WEEK, TODAY)
+    bottle = bundle["s1"]["bottles"][0]
+    assert bottle["deducted"] == 1200 and bottle["remaining"] == 800
+    assert bundle["s1"]["today_logs"] == []
+    log_calls = [call for call in client.calls if call[0] == "select" and call[1] == "study_bottle_logs"]
+    assert len(log_calls) == 2, "1,000행 + 200행으로 이어 읽는다"

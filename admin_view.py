@@ -7,13 +7,13 @@
 
 from __future__ import annotations
 
+import copy
 from datetime import date, timedelta
 
 import streamlit as st
 
 import bottle as btl
 import bottles as bt
-import calendar_kr
 import clock
 import day_picker
 import excel_service
@@ -79,51 +79,55 @@ def _bottle_items(rows):
 
 
 def _student_data(store, student: dict, week: date, today: date) -> dict:
-    settings = store.get_settings(student["id"])
-    plan = store.get_plan_full(student["id"], week)
-    bottles = bt.decorate(store.list_bottles(student["id"]), today, settings,
-                          closed=calendar_kr.is_closed)
-    logs = store.list_bottle_logs(student["id"], week, week + timedelta(days=6))
-    session = store.get_session(student["id"], today)
-    today_logs = store.list_bottle_logs(student["id"], today, today)
-    sessions = store.list_sessions(student["id"], today - timedelta(days=120), today)
-    return {"settings": settings, "plan": plan, "bottles": bottles, "logs": logs,
-            "session": session, "today_logs": today_logs, "sessions": sessions,
-            "trophies": bt.trophies(bottles),
-            "streak": bt.streak(sessions, today, closed=calendar_kr.is_closed),
-            "summary": planner.week_summary(plan, week)}
+    """학생 1명의 자료 — 이번 주 현황과 **같은 조립**(`Store.overview_bundle`)을 쓴다.
+
+    예전에는 이 함수가 학생마다 설정·플랜·고정·교재·차감기록×2·세션×2를 차례로 물었다.
+    지금은 한 명이어도 표 6개를 읽는 일괄 조회를 그대로 지나가므로, '이번 주 현황'과
+    '학생별 조회'의 숫자가 서로 어긋날 수 없다.
+    """
+    return store.overview_bundle([student], week, today).get(str(student["id"])) or {}
 
 
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
                         "학생이 입력한 자기주도 학습 플랜(엑셀형)·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v3.4</span>"),
+                        "<span style='color:#cbd5e1'>9 to 10 v3.5</span>"),
                 unsafe_allow_html=True)
     _show_flash()
-    students = store.list_students(active_only=True)
+    # 탭을 다 그리지 않아도 명부는 한 번만 읽는다(예전에는 '이번 주 현황'과 '명부 관리'가 따로 읽었다).
+    all_students = store.list_students(active_only=False)
+    students = [s for s in all_students if s["active"]]
     if not students:
         st.markdown("<div class='warn'>등록된 학생이 없습니다. '명부 관리'에서 엑셀 명부를 올려 주세요.</div>",
                     unsafe_allow_html=True)
 
     tabs = st.tabs(["이번 주 현황", "학생별 조회", "명부 관리", "📋 설명회 신청"])
+    # 탭 네 개는 매 rerun마다 함께 실행된다 — '이번 주 현황'의 일괄 조회 결과를
+    # '학생별 조회'가 같은 학생·같은 주일 때 그대로 이어 쓴다(중복 조회 없음).
+    overview = {"week": None, "data": {}}
     with tabs[0]:
-        _overview(store, students)
+        overview = _overview(store, students)
     with tabs[1]:
-        _detail(store, students)
+        _detail(store, students, seed=overview)
     with tabs[2]:
-        _roster(store)
+        _roster(store, all_students)
     with tabs[3]:
         seminar_view.render_admin(store)
 
 
-def _overview(store, students) -> None:
+def _overview(store, students) -> dict:
+    """이번 주 현황 — 학생 전원을 일괄 조회(`Store.overview_bundle`)로 한 번에 읽는다.
+
+    47명이든 200명이든 표 6개만 읽는다. 돌려주는 값 `{"week": 주, "data": {학생 id: 자료}}`는
+    '학생별 조회' 탭이 같은 주를 보고 있을 때 그대로 이어 쓴다.
+    """
     today = clock.today()
     week = day_picker.week_picker(ADMIN_WEEK, ps.week_start(
         st.session_state.get(ADMIN_WEEK) or today) or today, key="admin_week")
     st.caption(f"기준 주: {ps.week_label(week)} · 오늘 {today.month}월 {today.day}일 "
                f"{ps.day_label(today)}요일")
 
-    data = {s["id"]: _student_data(store, s, week, today) for s in students}
+    data = store.overview_bundle(students, week, today)
     rows = []
     for s in students:
         item = data[s["id"]]
@@ -163,7 +167,7 @@ def _overview(store, students) -> None:
         st.info("보여 줄 학생이 없습니다.")
 
     if not students:
-        return
+        return {"week": week, "data": data}
     st.markdown("<div class='section-title'>학생별 교재 병 · 경고 · 보류</div>", unsafe_allow_html=True)
     for s in students:
         item = data[s["id"]]
@@ -194,9 +198,10 @@ def _overview(store, students) -> None:
             if item["session"]:
                 for notice in bt.session_notices(item["session"]):
                     st.markdown(rh.notice_html(notice), unsafe_allow_html=True)
+    return {"week": week, "data": data}
 
 
-def _detail(store, students) -> None:
+def _detail(store, students, seed: dict | None = None) -> None:
     if not students:
         st.info("등록된 학생이 없습니다.")
         return
@@ -212,7 +217,13 @@ def _detail(store, students) -> None:
     detail_anchor = st.session_state.get(ADMIN_WEEK_DETAIL) or st.session_state.get(ADMIN_WEEK)
     week = day_picker.week_picker(ADMIN_WEEK_DETAIL, ps.week_start(
         detail_anchor or today) or today, key="admin_week_detail")
-    data = _student_data(store, student, week, today)
+    # 같은 학생·같은 주를 '이번 주 현황'에서 이미 읽었으면 다시 묻지 않는다(복사본을 쓴다 —
+    # 아래 엑셀 대신 올리기가 plan을 고쳐 저장할 수 있으므로 원본은 그대로 둔다).
+    cached = (seed or {}).get("data") or {}
+    if (seed or {}).get("week") == week and picked in cached:
+        data = copy.deepcopy(cached[picked])
+    else:
+        data = _student_data(store, student, week, today)
     plan, session, settings = data["plan"], data["session"], data["settings"]
 
     m = st.columns(6)
@@ -253,7 +264,7 @@ def _detail(store, students) -> None:
         active = bt.in_progress(data["bottles"])
         if active:
             st.markdown(btl.bottles_html(_bottle_items(active)), unsafe_allow_html=True)
-        logs = store.list_bottle_logs(student["id"])
+        logs = data["all_logs"]
         by_id = {b["id"]: b for b in data["bottles"]}
         for b in active:
             own = [r for r in logs if r["bottle_id"] == b["id"]]
@@ -307,7 +318,11 @@ def _detail(store, students) -> None:
     flat = [c for row in cells for c in row if c]
     day_picker.save_selection(ADMIN_DAY, day_picker.day_pills(flat, selected, key="admin_month_day"))
     picked = st.session_state.get(ADMIN_DAY) or selected
-    day_plan = store.get_plan_full(student["id"], picked)
+    # 고른 날이 지금 보고 있는 주 안이면 이미 읽은 그 주 plan을 그대로 쓴다(같은 주 = 같은 plan).
+    if ps.week_start_key(picked) == ps.week_start_key(week):
+        day_plan = plan
+    else:
+        day_plan = store.get_plan_full(student["id"], picked)
     st.markdown(rh.day_slots_html(day_plan, picked), unsafe_allow_html=True)
     st.caption("학생이 입력한 내용을 그대로 보여 줍니다. 원장님·강사 화면에서는 바꿀 수 없습니다.")
 
@@ -367,8 +382,7 @@ def _plan_excel(store, student: dict, week: date, plan: dict) -> None:
             st.rerun()
 
 
-def _roster(store) -> None:
-    all_students = store.list_students(active_only=False)
+def _roster(store, all_students) -> None:
     st.markdown("<div class='section-title'>표준 명부 양식</div>", unsafe_allow_html=True)
     st.caption("이름 · 학교 · 학년 · 반 · 휴대폰 뒤 4자리 · 비고 순서입니다. 뒤 4자리는 학생 본인확인에 쓰입니다.")
     st.download_button("📥 명부 양식(.xlsx) 내려받기", data=excel_service.roster_template_bytes(),
