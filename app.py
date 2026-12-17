@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from pathlib import Path
 
@@ -36,8 +37,25 @@ def _secret(name: str, default: str = "") -> str:
     return str(value or "").strip()
 
 
+# Store 구현이 바뀌면 올리는 버전. Streamlit Cloud가 프로세스를 재시작하지 않고 코드만
+# 핫리로드할 때 @st.cache_resource가 이전 버전 Store 인스턴스를 그대로 돌려주면
+# 새로 추가된 메서드 호출에서 AttributeError가 난다(v3.5 overview_bundle 사고).
+# 캐시 키에 버전과 storage.py 내용 지문을 함께 넣어 코드가 바뀌면 자동으로 캐시가 무효화된다.
+STORE_SCHEMA_VERSION = "v3.5"
+
+
+def _store_version() -> str:
+    try:
+        digest = hashlib.sha1((Path(__file__).parent / "storage.py").read_bytes()).hexdigest()[:10]
+    except OSError:
+        digest = ""
+    return f"{STORE_SCHEMA_VERSION}-{digest}"
+
+
 @st.cache_resource(show_spinner=False)
-def get_store(url: str, key: str, data_dir: str) -> Store:
+def get_store(url: str, key: str, data_dir: str, version: str) -> Store:
+    # 주의: 인자 이름을 `_version`처럼 밑줄로 시작하면 Streamlit이 캐시 키에서 제외하고,
+    # 값을 넘기지 않으면 기본값도 키에 들어가지 않는다. 그래서 필수 인자 `version`으로 받는다.
     return Store(url=url, key=key, data_dir=data_dir)
 
 
@@ -52,7 +70,13 @@ def main() -> None:
                        initial_sidebar_state="collapsed")
     theme.inject(st)
 
-    store = get_store(_secret("SUPABASE_URL"), _secret("SUPABASE_KEY"), str(DATA_DIR))
+    store_args = (_secret("SUPABASE_URL"), _secret("SUPABASE_KEY"), str(DATA_DIR))
+    store_version = _store_version()
+    store = get_store(*store_args, version=store_version)
+    if not hasattr(store, "overview_bundle"):
+        # 핫리로드 직후 캐시에 남은 이전 버전 Store 인스턴스 — 캐시를 비우고 새로 만든다.
+        get_store.clear()
+        store = get_store(*store_args, version=store_version)
     app_password = _secret("APP_PASSWORD")
 
     route = gate.decide_route(mode, gate.is_admin_authenticated())
