@@ -479,6 +479,34 @@ class Store:
                 " updated_at=excluded.updated_at",
                 (uuid.uuid4().hex, sid, ws, _json(clean), _now()))
 
+    def save_plans(self, entries: Iterable[tuple[Any, Any, Mapping]]) -> int:
+        """여러 학생·여러 주 plan을 한 번에 저장한다 — 여러 학생 학습플랜 일괄 업로드 적용용.
+
+        entries: [(student_id, week, plan), ...]. 수파베이스는 upsert 한 번, SQLite는 같은 연결에서
+        차례로 upsert한다(규칙은 save_plan과 같다).
+        """
+        rows: list[dict] = []
+        for student_id, week, plan in entries or []:
+            sid, ws = str(student_id or ""), ps.week_start_key(week)
+            if not sid or not ws:
+                raise ValueError("학생과 주(월요일)가 필요합니다.")
+            rows.append({"student_id": sid, "week_start": ws,
+                         "plan": ps.normalize_plan(plan), "updated_at": _now()})
+        if not rows:
+            return 0
+        if self.mode == "Supabase":
+            self.sb.table(PREFIX + "week_plans").upsert(rows, on_conflict="student_id,week_start").execute()
+            return len(rows)
+        with sqlite3.connect(self.db) as conn:
+            for row in rows:
+                conn.execute(
+                    "INSERT INTO study_week_plans(id,student_id,week_start,plan,updated_at) VALUES(?,?,?,?,?)"
+                    " ON CONFLICT(student_id,week_start) DO UPDATE SET plan=excluded.plan,"
+                    " updated_at=excluded.updated_at",
+                    (uuid.uuid4().hex, row["student_id"], row["week_start"], _json(row["plan"]),
+                     row["updated_at"]))
+        return len(rows)
+
     def shared_fixed(self, student_id: Any) -> dict | None:
         """📌 고정 일정 — 어느 주에 저장했든 학생의 가장 최근 고정을 찾는다.
 
@@ -586,6 +614,46 @@ class Store:
                     f"AND week_start IN ({marks})", (sid, *keys))]
         for row in rows:
             out[str(row["week_start"])] = ps.normalize_plan(_loads(row.get("plan"), {}))
+        return out
+
+    def plans_bulk(self, student_ids: Iterable[Any], weeks: Iterable[Any]) -> dict[tuple[str, str], dict]:
+        """여러 학생 × 여러 주의 plan을 한 번에 읽는다 — 일괄 업로드 미리보기·적용용.
+
+        돌려주는 값: {(학생 id, 주 시작 iso): plan} — 값은 get_plan_full과 같은 모양(📌 고정 붙임).
+        읽기는 표 2개(fixed_schedules·week_plans)뿐이다(수파베이스는 병렬).
+        """
+        ids: list[str] = []
+        for value in student_ids or []:
+            sid = str(value or "")
+            if sid and sid not in ids:
+                ids.append(sid)
+        keys: list[str] = []
+        for value in weeks or []:
+            key = ps.week_start_key(value)
+            if key and key not in keys:
+                keys.append(key)
+        if not ids or not keys:
+            return {}
+        fixed_rows, plan_rows = self._gather([
+            lambda: self._batch_rows("fixed_schedules", "student_id,fixed", ids, ("student_id",)),
+            lambda: self._batch_rows("week_plans", "student_id,week_start,plan", ids,
+                                     ("week_start", "student_id")),
+        ])
+        fixed_by = {str(r.get("student_id") or ""): ps.normalize_fixed(_loads(r.get("fixed"), None))
+                    for r in fixed_rows}
+        plans_by: dict[str, dict[str, dict]] = {}
+        for row in plan_rows:
+            sid = str(row.get("student_id") or "")
+            key = ps.date_key(row.get("week_start"))
+            if sid and key:
+                plans_by.setdefault(sid, {})[key] = _loads(row.get("plan"), {})
+        out: dict[tuple[str, str], dict] = {}
+        for sid in ids:
+            raw = plans_by.get(sid) or {}
+            known = sid in fixed_by
+            fixed = fixed_by.get(sid)
+            for key in keys:
+                out[(sid, key)] = self._plan_with_fixed(raw, key, known=known, fixed=fixed)
         return out
 
     # ── 교재 병 ─────────────────────────────────────────────────────

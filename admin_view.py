@@ -32,6 +32,8 @@ ADMIN_WEEK_DETAIL = "admin_week_detail"
 ADMIN_MONTH = "admin_month"
 ADMIN_STUDENT = "admin_student"
 ADMIN_DAY = "admin_day"
+ADMIN_BULK_WEEK = "admin_bulk_week"
+ADMIN_BULK_GEN = "admin_bulk_gen"
 ROSTER_GEN = "roster_gen"      # 수기 등록·삭제 뒤 입력칸을 비우려고 키에 붙이는 번호
 
 
@@ -91,7 +93,7 @@ def _student_data(store, student: dict, week: date, today: date) -> dict:
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
                         "학생이 입력한 자기주도 학습 플랜(엑셀형)·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v3.5</span>"),
+                        "<span style='color:#cbd5e1'>9 to 10 v3.6</span>"),
                 unsafe_allow_html=True)
     _show_flash()
     # 탭을 다 그리지 않아도 명부는 한 번만 읽는다(예전에는 '이번 주 현황'과 '명부 관리'가 따로 읽었다).
@@ -101,8 +103,8 @@ def render(store) -> None:
         st.markdown("<div class='warn'>등록된 학생이 없습니다. '명부 관리'에서 엑셀 명부를 올려 주세요.</div>",
                     unsafe_allow_html=True)
 
-    tabs = st.tabs(["이번 주 현황", "학생별 조회", "명부 관리", "📋 설명회 신청"])
-    # 탭 네 개는 매 rerun마다 함께 실행된다 — '이번 주 현황'의 일괄 조회 결과를
+    tabs = st.tabs(["이번 주 현황", "학생별 조회", "명부 관리", "📥 학습플랜 일괄 업로드", "📋 설명회 신청"])
+    # 탭은 매 rerun마다 함께 실행된다 — '이번 주 현황'의 일괄 조회 결과를
     # '학생별 조회'가 같은 학생·같은 주일 때 그대로 이어 쓴다(중복 조회 없음).
     overview = {"week": None, "data": {}}
     with tabs[0]:
@@ -112,6 +114,8 @@ def render(store) -> None:
     with tabs[2]:
         _roster(store, all_students)
     with tabs[3]:
+        _bulk_upload(store, students, all_students)
+    with tabs[4]:
         seminar_view.render_admin(store)
 
 
@@ -162,7 +166,8 @@ def _overview(store, students) -> dict:
 
     if rows:
         st.dataframe(rows, width="stretch", hide_index=True)
-        st.caption("표는 보기 전용입니다. 고칠 수 있는 것은 학생 본인과 명부 업로드뿐입니다.")
+        st.caption("표는 보기 전용입니다. 원장님은 명부 관리와 학습플랜 엑셀 대신 올리기(일괄 포함)만 할 수 있고, "
+                   "계획 확정은 학생이 자기 화면에서 합니다.")
     else:
         st.info("보여 줄 학생이 없습니다.")
 
@@ -380,6 +385,116 @@ def _plan_excel(store, student: dict, week: date, plan: dict) -> None:
             _flash(f"{student['name']} 학생의 {ps.week_label(week)} 주 계획을 바꿨습니다 — "
                    f"{wkex.diff_text(diff)}. 학생이 확인한 뒤 자기 화면에서 확정합니다.")
             st.rerun()
+
+
+def _bulk_upload(store, students, all_students=None) -> None:
+    """여러 학생 학습플랜 일괄 업로드 — 한 엑셀의 시트 하나를 학생 한 명으로 보고 각자 계획에 넣는다.
+
+    시트 이름으로 명부 학생을 찾고(동명이인은 이름_학교), 미리보기 → 확인 체크 → 적용 두 단계를 지난다.
+    저장은 기존 '대신 올리기'와 같은 규칙 — '작성 중(draft)' 으로만 저장하고 확정은 학생이 한다.
+    """
+    st.markdown("<div class='section-title'>📥 여러 학생 학습플랜 일괄 업로드</div>", unsafe_allow_html=True)
+    st.caption("시트 이름을 학생 이름으로 적어 주세요. 동명이인이면 이름_학교로 적어 주세요. "
+               "양식의 기본 시트 4장(학습플랜_입력·안내문_주의사항·참고_교재목록·샘플시간표)은 건너뜁니다.")
+    st.caption("한 엑셀 파일에 학생별 시트를 묶어 올리면 시트 하나를 학생 한 명으로 보고 각 학생의 그 주 "
+               "학습플랜에 넣습니다. 적용 전에 미리보기를 먼저 보여 드리고, 저장한 계획은 '작성 중'이 되어 "
+               "확정은 학생이 자기 화면에서 합니다.")
+    if not students:
+        st.info("등록된 학생이 없습니다. '명부 관리'에서 명부를 먼저 올려 주세요.")
+        return
+    today = clock.today()
+    week = day_picker.week_picker(ADMIN_BULK_WEEK, ps.week_start(
+        st.session_state.get(ADMIN_BULK_WEEK) or today) or today, key="admin_bulk_week")
+    st.caption(f"시트 3행의 '적용 주 (월요일)'이 비어 있는 시트는 {ps.week_label(week)} 주에 넣습니다.")
+    gen = int(st.session_state.get(ADMIN_BULK_GEN) or 0)
+    upload = st.file_uploader("여러 학생 학습플랜 엑셀(.xlsx) — 시트 하나가 학생 한 명",
+                              type=["xlsx"], key=f"bulk_xlsx_up_{gen}")
+    if upload is None:
+        st.caption("올리면 시트별로 매칭된 학생 · 인식한 칸 · 변경점 · 상태를 먼저 보여 드립니다. "
+                   "[적용하기]를 눌러야 저장됩니다.")
+        return
+
+    roster = all_students if all_students is not None else students
+    parsed = wkex.parse_bulk_workbook(upload.getvalue(), roster, default_week=week)
+    if parsed.get("error"):
+        st.error(parsed["error"])
+        return
+    sheets = parsed["sheets"]
+    if parsed.get("skipped_templates"):
+        st.caption("양식 기본 시트라 건너뜀: " + ", ".join(parsed["skipped_templates"]))
+    if not sheets:
+        st.warning("학생 시트가 없습니다. 시트 이름을 학생 이름으로 바꿔 다시 올려 주세요.")
+        return
+
+    apply_rows = [r for r in sheets if r["status"] == wkex.BULK_APPLY]
+    ids = [r["student_id"] for r in apply_rows]
+    weeks = [r["week_start"] for r in apply_rows]
+    existing = store.plans_bulk(ids, weeks) if ids and weeks else {}
+    preview = wkex.bulk_preview(sheets, existing)
+    counts = parsed["counts"]
+
+    m = st.columns(3)
+    m[0].metric("적용 예정", f"{counts['apply']}명")
+    m[1].metric("건너뜀", f"{counts['skip']}명")
+    m[2].metric("확인 필요", f"{counts['check']}명")
+
+    table = []
+    for r in preview:
+        applying = r["status"] == wkex.BULK_APPLY
+        change = (r.get("diff_text") or "—") if applying else "—"
+        if applying and r.get("was_confirmed"):
+            change += " · 확정 풀림"
+        count_text = f"{r.get('count', 0)}칸"
+        if r.get("count"):
+            count_text += f" · {ps.minutes_label(r.get('minutes', 0))}"
+        table.append({
+            "시트명": r["sheet"],
+            "매칭된 학생": r.get("student_label") or "—",
+            "적용 주": r.get("week_label") or "—",
+            "인식한 칸": count_text,
+            "변경점 요약": change,
+            "상태": wkex.BULK_LABELS[r["status"]],
+            "비고": r.get("reason") or ("확정된 주간 — 확정이 풀립니다" if r.get("was_confirmed") else ""),
+        })
+    st.dataframe(table, width="stretch", hide_index=True)
+
+    checks = [r for r in preview if r["status"] == wkex.BULK_CHECK]
+    if checks:
+        st.markdown("<div class='section-title'>확인 필요 — 적용하지 않습니다</div>", unsafe_allow_html=True)
+        for r in checks:
+            st.warning(f"{r['sheet']} — {r['reason']}")
+    skips = [r for r in preview if r["status"] == wkex.BULK_SKIP]
+    if skips:
+        st.caption("건너뜀(적용하지 않음): " + " · ".join(
+            f"{r['sheet']}({r.get('reason') or '건너뜀'})" for r in skips))
+    notice_rows = [r for r in preview if r.get("notices")]
+    if notice_rows:
+        with st.expander("시트별 안내 (고정 칸 되돌림 · 40자 잘림 등)"):
+            for r in notice_rows:
+                for notice in r["notices"]:
+                    st.caption(f"{r['sheet']} — {notice}")
+
+    if not apply_rows:
+        st.info("적용할 시트가 없습니다. 확인 필요·건너뜀 목록을 보고 파일을 고친 뒤 다시 올려 주세요.")
+        return
+    if any(r.get("was_confirmed") for r in apply_rows):
+        st.caption("확정된 주가 있는 학생은 확정이 풀립니다 — 학생이 표를 확인한 뒤 자기 화면에서 다시 확정합니다.")
+    confirm = st.checkbox(
+        f"적용 예정 {len(apply_rows)}명의 계획을 바꾸는 것에 동의합니다(작성 중으로 저장 · 되돌릴 수 없음)",
+        key=f"bulk_xlsx_confirm_{gen}")
+    if st.button(f"✅ 적용 예정 {len(apply_rows)}명에게 적용하기(작성 중으로 저장)",
+                 type="primary" if confirm else "secondary", width="stretch",
+                 disabled=not confirm, key=f"bulk_xlsx_apply_{gen}"):
+        result = wkex.apply_bulk_plan(store, preview, existing=existing)
+        if result["failed"]:
+            for message in result["failed"]:
+                st.error(message)
+            return
+        st.session_state[ADMIN_BULK_GEN] = gen + 1
+        _flash(f"일괄 적용 완료 — 적용 {result['applied']}명 / 건너뜀 {counts['skip']} / "
+               f"확인 필요 {counts['check']}. 적용한 계획은 '작성 중'으로 저장했고, "
+               "확정은 학생이 자기 화면에서 합니다.")
+        st.rerun()
 
 
 def _roster(store, all_students) -> None:

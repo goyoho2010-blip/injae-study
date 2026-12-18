@@ -817,6 +817,12 @@ def diff_text(diff: Mapping) -> str:
     return f"칸 {diff.get('total', 0)}개 — " + " · ".join(parts)
 
 
+def _parse_result() -> dict:
+    return {"ok": False, "cells": None, "errors": [], "notices": [], "sheet": "",
+            "week_start": None, "summary": {}, "sample_left": False, "fixed_changed": [],
+            "count": 0}
+
+
 def parse_plan_workbook(data: bytes) -> dict:
     """업로드한 학습플랜 엑셀을 읽는다.
 
@@ -829,9 +835,7 @@ def parse_plan_workbook(data: bytes) -> dict:
       summary     주간 학습 시간·칸 수 등
       sample_left 엑셀의 샘플이 그대로인가
     """
-    result = {"ok": False, "cells": None, "errors": [], "notices": [], "sheet": "",
-              "week_start": None, "summary": {}, "sample_left": False, "fixed_changed": [],
-              "count": 0}
+    result = _parse_result()
     try:
         wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     except Exception as exc:  # noqa: BLE001 - 깨진 파일·다른 형식
@@ -844,6 +848,12 @@ def parse_plan_workbook(data: bytes) -> dict:
             f"'{SHEET_INPUT}' 시트를 찾지 못했습니다. 시트 이름을 바꾸지 말고 양식을 그대로 쓰세요"
             f"(지금 시트: {', '.join(wb.sheetnames)}).")
         return result
+    return _parse_plan_sheet(ws)
+
+
+def _parse_plan_sheet(ws) -> dict:
+    """표 한 장(시트)을 읽는다 — 단일 업로드와 여러 학생 일괄 업로드가 같은 코드를 쓴다."""
+    result = _parse_result()
     result["sheet"] = ws.title
 
     grid = _scan_grid(ws)
@@ -909,3 +919,332 @@ def parse_plan_workbook(data: bytes) -> dict:
             "내려받은 양식의 샘플이 그대로입니다. 내 계획으로 고쳐 올렸는지 한 번 더 확인하세요.")
     result["ok"] = not result["errors"]
     return result
+
+
+# ── 여러 학생 일괄 업로드 — 시트 하나 = 학생 한 명 ───────────────────────
+BULK_APPLY = "apply"
+BULK_SKIP = "skip"
+BULK_CHECK = "check"
+BULK_LABELS = {BULK_APPLY: "적용 예정", BULK_SKIP: "건너뜀", BULK_CHECK: "확인 필요"}
+
+_SHEET_NOISE = re.compile(r"[\s_\-–—()\[\]{}·.]+")
+_TEMPLATE_KEYS = {_SHEET_NOISE.sub("", str(n)).lower()
+                  for n in (*SHEET_NAMES, *INPUT_SHEET_ALIASES)}
+_TEMPLATE_PREFIXES = ("학습플랜입력", "안내문", "참고교재", "샘플시간표")
+
+
+def sheet_key(text: Any) -> str:
+    """시트 이름·학생 이름을 견줄 열쇠 — 공백·밑줄·괄호·가운뎃점을 지우고 소문자로."""
+    return _SHEET_NOISE.sub("", str(text or "")).lower()
+
+
+def is_template_sheet(name: Any) -> bool:
+    """양식 기본 시트(학습플랜_입력·안내문_주의사항·참고_교재목록·샘플시간표)인가."""
+    key = sheet_key(name)
+    if not key:
+        return False
+    return (key in _TEMPLATE_KEYS
+            or key.startswith(tuple(sheet_key(p) for p in _TEMPLATE_PREFIXES)))
+
+
+def _sheet_is_empty(ws) -> bool:
+    for row in ws.iter_rows(values_only=True):
+        for value in row:
+            if value is not None and str(value).strip():
+                return False
+    return True
+
+
+def _school_forms(school: Any) -> set[str]:
+    """학교 이름의 견줄 열쇠들 — '횡성고'와 '횡성고등학교'를 같은 학교로 본다."""
+    base = sheet_key(school)
+    if not base:
+        return set()
+    forms = {base}
+    if base.endswith("등학교") and len(base) > 3:
+        forms.add(base[:-3])
+    elif base.endswith("학교") and len(base) > 2:
+        forms.add(base[:-2])
+    for short in list(forms):
+        if not short.endswith("학교"):
+            forms.add(short + "등학교")
+            forms.add(short + "학교")
+    return forms
+
+
+def _student_name_key(student: Mapping) -> str:
+    return sheet_key(student.get("name"))
+
+
+def _student_full_keys(student: Mapping) -> set[str]:
+    name = _student_name_key(student)
+    if not name:
+        return set()
+    return {name + form for form in _school_forms(student.get("school"))}
+
+
+_PAREN = re.compile(r"[\(\[]\s*(.*?)\s*[\)\]]")
+
+
+def split_sheet_name(name: Any) -> tuple[str, str]:
+    """'이름_학교' · '이름(학교)' · '이름 학교' → (이름, 학교 힌트). 없으면 (시트명, '')."""
+    text = str(name or "").strip()
+    match = _PAREN.search(text)
+    if match:
+        hint = match.group(1).strip()
+        base = (text[: match.start()] + " " + text[match.end():]).strip().strip(" _-")
+        if base:
+            inner_name, inner_hint = split_sheet_name(base)
+            return inner_name, (inner_hint or hint)
+    if "_" in text:
+        parts = [part.strip() for part in text.split("_") if part.strip()]
+        if len(parts) >= 2:
+            return parts[0], " ".join(parts[1:])
+    tokens = text.split()
+    if len(tokens) >= 2:
+        return tokens[0], " ".join(tokens[1:])
+    return text, ""
+
+
+def match_sheet_student(sheet_name: str, students: list[Mapping]) -> dict:
+    """시트 이름으로 명부 학생을 찾는다 — 임의로 고르지 않는다.
+
+    돌려주는 값: {"status": "matched"|"check"|"unknown", "student": dict|None, "reason": str}
+    - 이름만, 또는 이름+학교(이름_학교 · 이름(학교) · 이름 학교) 완전 일치를 먼저 본다.
+    - 이름이 여러 명과 맞거나, 학교가 명부와 다르면 'check'(확인 필요).
+    - 숨김(active=False) 학생에게만 맞아도 'check'.
+    """
+    key = sheet_key(sheet_name)
+    active = [s for s in students or [] if s.get("active", True)]
+    hidden = [s for s in students or [] if not s.get("active", True)]
+    if not key:
+        return {"status": "unknown", "student": None, "reason": "시트 이름이 비어 있습니다."}
+
+    hits: list[Mapping] = []
+    for student in active:
+        if key == _student_name_key(student) or key in _student_full_keys(student):
+            if student not in hits:
+                hits.append(student)
+    if len(hits) == 1:
+        return {"status": "matched", "student": dict(hits[0]), "reason": ""}
+    if len(hits) > 1:
+        who = ", ".join(f"{s.get('name', '')}({s.get('school') or '학교 미기재'})" for s in hits)
+        return {"status": "check", "student": None,
+                "reason": f"명부에 같은 이름이 {len(hits)}명입니다({who}) — 시트 이름을 '이름_학교'로 적어 주세요."}
+
+    cand_name, hint = split_sheet_name(sheet_name)
+    name_key = sheet_key(cand_name)
+    named = [s for s in active if name_key and name_key == _student_name_key(s)]
+    if named:
+        if hint:
+            hint_key = sheet_key(hint)
+            narrowed = [s for s in named if hint_key in _school_forms(s.get("school"))]
+            if len(narrowed) == 1:
+                return {"status": "matched", "student": dict(narrowed[0]), "reason": ""}
+            if not narrowed:
+                schools = ", ".join(sorted({(s.get("school") or "학교 미기재") for s in named}))
+                return {"status": "check", "student": None,
+                        "reason": f"'{cand_name}' 이름은 명부에 있지만 시트의 '{hint}'이(가) "
+                                  f"명부 학교({schools})와 다릅니다."}
+            who = ", ".join(f"{s.get('name', '')}({s.get('school') or '학교 미기재'})" for s in narrowed)
+            return {"status": "check", "student": None,
+                    "reason": f"'{cand_name}' 이름·'{hint}' 학교에 맞는 학생이 {len(narrowed)}명입니다({who})."}
+        if len(named) == 1:
+            return {"status": "matched", "student": dict(named[0]), "reason": ""}
+        who = ", ".join(f"{s.get('name', '')}({s.get('school') or '학교 미기재'})" for s in named)
+        return {"status": "check", "student": None,
+                "reason": f"명부에 같은 이름이 {len(named)}명입니다({who}) — 시트 이름을 '이름_학교'로 적어 주세요."}
+
+    hidden_hit = next((s for s in hidden
+                       if key == _student_name_key(s) or key in _student_full_keys(s)), None)
+    if hidden_hit is None and name_key:
+        hidden_hit = next((s for s in hidden if name_key == _student_name_key(s)), None)
+    if hidden_hit is not None:
+        return {"status": "check", "student": None,
+                "reason": f"명부에서 숨김 처리된 학생입니다({hidden_hit.get('name', '')}) — "
+                          "'명부 관리'에서 사용 중으로 바꾸거나 시트를 빼 주세요."}
+    return {"status": "unknown", "student": None, "reason": "명부에 없는 이름입니다."}
+
+
+def _student_label(student: Mapping) -> str:
+    where = " · ".join(x for x in (str(student.get("school") or "").strip(),
+                                   str(student.get("grade") or "").strip()) if x)
+    name = str(student.get("name") or "").strip()
+    return f"{name} · {where}" if where else name
+
+
+def parse_bulk_workbook(data: bytes, students: list[Mapping], default_week: Any = None) -> dict:
+    """여러 학생 학습플랜 한 파일을 읽는다 — 시트 하나가 학생 한 명.
+
+    시트 이름으로 명부 학생을 찾아(match_sheet_student) 각 시트를 `_parse_plan_sheet`(단일 업로드와
+    같은 코드)로 읽는다. 양식 기본 시트와 빈 시트는 학생 시트로 보지 않는다.
+
+    돌려주는 값
+      ok          파일을 열었는가 (시트별 판정은 sheets[].status)
+      error       파일을 열지 못한 이유
+      sheets      시트별 결과 목록(시트 순서 그대로)
+      skipped_templates  양식 기본 시트라 건너뛴 시트 이름들
+      counts      {"apply": n, "skip": n, "check": n, "total": n}
+      default_week  시트에 적용 주가 없을 때 쓴 주
+    """
+    default = ps.week_start(default_week) if default_week else None
+    result = {"ok": False, "error": "", "sheets": [], "skipped_templates": [],
+              "counts": {"apply": 0, "skip": 0, "check": 0, "total": 0},
+              "default_week": default}
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    except Exception as exc:  # noqa: BLE001 - 깨진 파일·다른 형식
+        result["error"] = f"엑셀 파일을 열 수 없습니다(.xlsx인지 확인해 주세요): {exc}"
+        return result
+    result["ok"] = True
+
+    rows: list[dict] = []
+    for ws in wb.worksheets:
+        title = ws.title
+        if is_template_sheet(title):
+            result["skipped_templates"].append(title)
+            continue
+        row = {"sheet": title, "status": BULK_SKIP, "reason": "", "student": None,
+               "student_id": "", "student_label": "—", "count": 0, "minutes": 0,
+               "week_start": None, "week_label": "—", "week_from_sheet": False,
+               "cells": None, "notices": [], "errors": [], "sample_left": False,
+               "fixed_changed": [], "ok": False}
+        if _sheet_is_empty(ws):
+            row["reason"] = "빈 시트"
+            rows.append(row)
+            continue
+
+        parsed = _parse_plan_sheet(ws)
+        match = match_sheet_student(title, students)
+        week = parsed.get("week_start") or default
+        week = ps.week_start(week) if week else None
+        row.update({
+            "count": parsed.get("count", 0),
+            "minutes": (parsed.get("summary") or {}).get("minutes", 0),
+            "week_start": week,
+            "week_label": ps.week_label(week) if week else "—",
+            "week_from_sheet": bool(parsed.get("week_start")),
+            "cells": parsed.get("cells"),
+            "notices": list(parsed.get("notices") or []),
+            "errors": list(parsed.get("errors") or []),
+            "sample_left": bool(parsed.get("sample_left")),
+            "fixed_changed": list(parsed.get("fixed_changed") or []),
+        })
+
+        student = match.get("student")
+        if match["status"] == "matched" and student:
+            row.update({"student": student, "student_id": str(student.get("id") or ""),
+                        "student_label": _student_label(student)})
+            if row["errors"]:
+                row["status"] = BULK_CHECK
+                row["reason"] = "양식 오류: " + " / ".join(row["errors"])
+            elif not week:
+                row["status"] = BULK_CHECK
+                row["reason"] = ("적용 주를 알 수 없습니다 — 시트 3행의 '적용 주 (월요일)'을 적거나 "
+                                 "화면에서 주를 골라 주세요.")
+            elif row["sample_left"]:
+                row["status"] = BULK_CHECK
+                row["reason"] = "양식의 샘플 계획이 그대로입니다 — 학생이 고친 계획인지 확인해 주세요."
+            elif not row["count"]:
+                row["status"] = BULK_CHECK
+                row["reason"] = "채운 학습 칸이 없습니다 — 이대로 적용하면 그 주 학습 칸이 모두 비워집니다."
+            else:
+                row["status"] = BULK_APPLY
+                row["ok"] = True
+        elif match["status"] == "check":
+            row["status"] = BULK_CHECK
+            row["reason"] = match.get("reason") or "확인이 필요합니다."
+        else:
+            row["status"] = BULK_SKIP
+            row["reason"] = match.get("reason") or "명부에 없는 이름입니다."
+        rows.append(row)
+
+    # 같은 학생에게 두 장 이상 걸리면 어느 쪽이 맞는지 모르므로 모두 적용하지 않는다.
+    groups: dict[str, list[dict]] = {}
+    for row in rows:
+        if row.get("student_id"):
+            groups.setdefault(row["student_id"], []).append(row)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        titles = ", ".join(r["sheet"] for r in group)
+        message = (f"같은 학생에게 시트가 {len(group)}장 걸립니다({titles}) — "
+                   "한 장만 남기고 다시 올려 주세요.")
+        for row in group:
+            if row["status"] == BULK_APPLY:
+                row["status"] = BULK_CHECK
+                row["ok"] = False
+                row["reason"] = message
+            elif row.get("reason"):
+                row["reason"] = row["reason"] + " " + message
+
+    counts = {"apply": 0, "skip": 0, "check": 0, "total": len(rows)}
+    for row in rows:
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    result["sheets"] = rows
+    result["counts"] = counts
+    return result
+
+
+def bulk_preview(rows: list[Mapping], existing: Mapping | None = None) -> list[dict]:
+    """미리보기 표에 쓸 변경점·확정 해제 여부를 채운다.
+
+    existing: {(학생 id, 주 시작 iso): plan} — 없으면 '지금 계획 없음'으로 견준다.
+    """
+    plans = existing or {}
+    out: list[dict] = []
+    for row in rows or []:
+        item = dict(row)
+        item["diff"] = None
+        item["diff_text"] = ""
+        item["was_confirmed"] = False
+        if item.get("status") == BULK_APPLY and item.get("student_id") and item.get("week_start"):
+            key = (str(item["student_id"]), ps.week_start_key(item["week_start"]))
+            plan = plans.get(key)
+            current_cells = ((plan or {}).get("weekly") or {}).get("cells") if plan else None
+            current_cells = current_cells if isinstance(current_cells, Mapping) else wk.default_cells()
+            diff = diff_cells(current_cells, item.get("cells"))
+            item["diff"] = diff
+            item["diff_text"] = diff_text(diff)
+            item["was_confirmed"] = bool(plan and plan["weekly"].get("status") == wk.STATUS_CONFIRMED)
+        out.append(item)
+    return out
+
+
+def apply_bulk_plan(store, rows: list[Mapping], existing: Mapping | None = None) -> dict:
+    """'적용 예정' 시트만 학생 계획에 넣는다 — 기존 '대신 올리기'와 같은 규칙.
+
+    - 원장이 올린 계획은 **작성 중(draft)** 으로만 저장하고, 확정은 학생 화면에서 한다.
+    - 그 주 plan의 다른 부분(정규 시간표·📌 고정·30분 플랜·교재 연결)은 그대로 둔다.
+    - 미리보기에서 읽은 existing({(학생 id, 주): plan})을 그대로 넘기면 다시 읽지 않는다.
+    """
+    apply_rows = [r for r in (rows or []) if r.get("status") == BULK_APPLY
+                  and r.get("student_id") and r.get("week_start")]
+    if not apply_rows:
+        return {"applied": 0, "failed": []}
+
+    if existing is None:
+        ids = list({str(r["student_id"]) for r in apply_rows})
+        existing = store.plans_bulk(ids, [r["week_start"] for r in apply_rows])
+
+    entries = []
+    for row in apply_rows:
+        sid = str(row["student_id"])
+        week = ps.week_start(row["week_start"])
+        key = (sid, ps.week_start_key(week))
+        base = (existing or {}).get(key)
+        if base is None:
+            base = store.get_plan_full(sid, week)
+        plan = dict(base)
+        weekly_plan = dict(plan.get("weekly") or {})
+        weekly_plan["cells"] = row.get("cells") or wk.default_cells()
+        weekly_plan["status"] = wk.STATUS_DRAFT
+        weekly_plan["confirmed_at"] = ""
+        plan["weekly"] = weekly_plan
+        entries.append((sid, week, plan))
+
+    try:
+        store.save_plans(entries)
+    except Exception as exc:  # noqa: BLE001 - 저장 실패는 화면에 돌려준다
+        return {"applied": 0, "failed": [f"저장하지 못했습니다: {exc}"]}
+    return {"applied": len(entries), "failed": []}
