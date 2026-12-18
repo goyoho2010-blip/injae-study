@@ -1,4 +1,4 @@
-# 인재관 9to10 v3.6 — 횡성인재육성관 고등부 방학 자습 관리 앱
+# 인재관 9to10 v3.7 — 횡성인재육성관 고등부 방학 자습 관리 앱
 
 방학 `9 to 10` 정규 시간표(**09:00~22:50**)에 맞춰 **자기주도 학습 플랜(엑셀형 주간표)** 을 세우고,
 확정한 계획의 **교과·교재 병**에 오늘 한 만큼 차감 정산하며, **학습 시작/마감(지각)** 을 기록하는 앱입니다.
@@ -7,6 +7,33 @@
 - 대상: 횡성인재육성관 고등부(고1~고3) · 프로그램 이름 `9 to 10` · 대성학력개발연구소
 - 학습NAVI와 **별도 앱**입니다. 저장은 수파베이스(실서버) 또는 **로컬 SQLite**(개발·시험).
 - 테이블 이름은 모두 `study_`로 시작해 기존 학습NAVI 수파베이스 프로젝트를 그대로 써도 데이터가 섞이지 않습니다.
+
+## v3.7에서 바뀐 것 (v3.6 → v3.7) — 서버 시각(UTC)을 한국 시각(KST)으로
+
+**증상**: 학생이 "시작 날짜가 좀 이상하다", "9시 전에 들어가든 언제 들어가든 그 시간은"이라고 느낄 만큼 기록·표시되는 시각이 실제 한국 시각과 어긋났다.
+
+**원인**: `clock.now()`가 `datetime.now()`를 그대로 돌려줬다. Streamlit Community Cloud 컨테이너는 UTC로 돌기 때문에 한국 시각보다 **9시간 이른 값**이 기록됐다.
+- 09:00 KST에 시작해도 UTC 00:00으로 저장돼 '정시'로 처리되고(지각 판정도 UTC 기준으로 계산), 시각 표시가 9시간 빨랐다.
+- 날짜도 UTC 기준이라 00:00~09:00 KST 사이에 들어가면 하루 전 날짜로 세션·플랜이 잡혔다(UTC 날짜는 한국 09:00에 바뀐다).
+
+**고침**: `clock.now()`가 어느 시간대의 서버에서 돌든 **Asia/Seoul 기준 naive 시각**을 돌려준다 — `datetime.now(timezone.utc).astimezone(ZoneInfo("Asia/Seoul")).replace(tzinfo=None)`. 표준 라이브러리만 쓰고, `zoneinfo`의 tzdata가 없는 환경(윈도 등)은 고정 `+09:00`으로 폴백한다. 기존 코드의 naive 비교·`.date()`·`.hour`·`.minute`·`isoformat`은 그대로 동작한다.
+- `date.today()`·`datetime.now()`를 직접 쓰던 곳도 `clock.today()`·`clock.now()`로 모았다: `plan_service.add_months`, `day_picker`(주·월 선택), `timetable.pin`(`pinned_at`), `excel_service`(명부 양식 작성일), `planner.month_options`, `storage._now()`(`created_at`·`updated_at`), `storage.overview_bundle`(today 기본값), `bottles.late_check`(now 없을 때 폴백).
+- 시험용 가짜 시각 주입(`INJAE_FAKE_NOW`, `st.session_state["injae_fake_now"]`)은 그대로 우선한다(적어 준 값을 한국 시각으로 그대로 쓴다).
+- 스키마·SQL 변경 없음. 버전 표기만 v3.7.
+
+**이미 저장된 과거 기록**(v3.7 전): UTC 벽시계로 찍혀 9시간 이르거나(00:00~09:00 KST 기록은 하루 전 날짜). **자동으로 고쳐 쓰지 않는다** — 보정 스크립트 `tools/fix_kst_timestamps.py`를 작성만 해 두었고 실행은 하지 않았다(기본은 미리보기, `--apply`를 붙여야 저장, `--before`에 v3.7 배포 시각(KST)을 넘기면 그 전 기록만 보정). 영향 범위:
+
+| 표 · 칸 | 영향 |
+|---|---|
+| `study_day_sessions.started_at`·`closed_at` ('HH:MM') | 9시간 이른 시각. `start_late`·`start_late_min`·`close_late`·`close_late_min`도 UTC 기준으로 계산돼 있다 |
+| `study_day_sessions.date` | UTC 날짜 — 00:00~09:00 KST 기록은 하루 전 날짜 행(UTC 날짜는 한국 09:00에 바뀐다) |
+| `study_bottle_logs.date` · `study_bottles.completed_at` | UTC 날짜 — 00:00~09:00 KST 차감·완독은 하루 전 날짜 |
+| `study_bottle_logs.created_at` · `study_bottles.created_at` · `study_students.created_at` · `updated_at` (`timestamptz`) | UTC 벽시계로 들어가 돌려받는 문자열이 UTC라, 화면의 시:분 표시(하루 상세 차감 기록)·미실행 기준일·정렬이 9시간 이릅니다 |
+| `study_week_plans.plan`의 `weekly.confirmed_at` | 확정 시각 표시가 9시간 이름 |
+| `study_week_plans.plan`의 `timetable.fixed.pinned_at` · `study_bottles.paused_until` | 날짜만 있어 자동 보정하지 않음 — 00:00~09:00 KST에 누른 경우 하루 차이 가능(스크립트가 '확인 필요'로만 알림) |
+| 설명회 신청 행(`seminar_…`, `created_at`이 `+09:00`) | v3.4부터 한국 시각으로 저장 — 영향 없음 |
+
+**테스트**: v3.7에서 25개 추가(시각 보정 14 + 보정 스크립트 11) → **304개 통과**.
 
 ## v3.6에서 바뀐 것 (v3.5 → v3.6) — 원장님 화면 '📥 학습플랜 일괄 업로드'
 
@@ -318,15 +345,15 @@ bottle.py            병 그림(HTML/CSS)·게이지·막대·🏆 트로피 카
 render_html.py       정규 시간표·교과시간·주간 슬롯·월간 달력·하루 상세 HTML
 day_picker.py        주 선택·월 선택·날짜 칩
 theme.py             화면 스타일
-clock.py             현재 시각(테스트용 INJAE_FAKE_NOW 주입)
+clock.py             현재 시각 — 서버 시간대와 무관하게 Asia/Seoul(한국) naive 시각, 테스트용 INJAE_FAKE_NOW 주입
 storage.py           Supabase / SQLite 저장소(병·차감·세션·설정·완독일·1줄 메모, 예전 DB 자동 마이그레이션)
 excel_service.py     명부 표준 양식 생성·업로드 파싱
 phone_utils.py       휴대폰 뒤 4자리 정규화
 seminar.py           설명회 참석 신청 — 회차 2개·검증·복사용 텍스트·CSV·신청시각(한국 시각)
 seminar_view.py      설명회 신청 화면(`?mode=seminar`)·원장님 명단(`?mode=seminar_admin` / `📋 설명회 신청` 탭)
 supabase_schema.sql  실서버 테이블(study_ 접두어)
-tests/               pytest 238개
-tools/               데모 데이터·화면 캡처 스크립트
+tests/               pytest 304개
+tools/               데모 데이터·화면 캡처 스크립트 · fix_kst_timestamps.py(v3.7 전 UTC 기록 보정 — 작성만, 실행 안 함)
 ```
 
 ## 로컬 실행
@@ -347,12 +374,12 @@ INJAE_DATA_DIR=.demo-data APP_PASSWORD=2580 python3 -m streamlit run app.py
 
 - 암호를 비워 두면 관리자 화면이 암호 없이 열리므로 **실서버에서는 반드시 `APP_PASSWORD`를 넣으세요.**
 - **시각 시험**: `INJAE_FAKE_NOW=2026-12-11T09:18:00` 처럼 환경변수를 두면 앱이 그 시각으로 동작합니다
-  (지각·마감 판정 시연·시험용). 코드에서는 `clock.now()` 한 곳만 시계를 봅니다.
+  (지각·마감 판정 시연·시험용). 코드에서는 `clock.now()` 한 곳만 시계를 봅니다 — 이 값은 **한국 시각**으로 적습니다(시간대 변환 없이 그대로 씀).
 
 ## 테스트
 
 ```bash
-python3 -m pytest -q     # 279 passed
+python3 -m pytest -q     # 304 passed
 ```
 
 - 날짜·시간·plan 정규화(30분 슬롯 포함), 공휴일·명절·국경일 판정
@@ -389,6 +416,11 @@ python3 -m pytest -q     # 279 passed
   혼합 파일 상태별 집계, 시트 주·기본 주, 샘플 그대로·양식 오류·빈 계획·숨김 학생 확인 필요, 고정 칸 변조 되돌림, 깨진 파일,
   변경점 미리보기·확정 풀림, 적용은 '작성 중'만·확인 필요 시트 미적용·📌 고정 유지·다른 주 유지, 두 학생 한 번에 저장,
   원장님 탭 안내문·업로드 미리보기→동의→적용→요약(AppTest)
+- 서버 시각 KST 보정(v3.7, 테스트 25개 추가 → **304개 통과**): UTC 00:30 → KST 09:30 변환·tzdata 없는 환경의 `+09:00` 폴백·`clock.now()`가 서버 UTC와 무관하게 한국 시각 naive,
+  `INJAE_FAKE_NOW`·세션 주입 우선(환경변수가 세션보다 먼저), 09:00 정시·09:10 10분 지각·22:50 정시 판정, 자정 경계(UTC 15:30 = KST 다음 날 00:30·연말),
+  `date.today()`를 쓰던 곳(`add_months`·`month_options`·`timetable.pin`·명부 양식 작성일·`storage._now`·`overview_bundle` 기본 today)이 한국 날짜를 봄,
+  보정 스크립트(임시 SQLite만): UTC 시각·날짜 → KST 세션 갱신·지각 재계산, 00:00~09:00 기록의 다음 날 이동, UTC 날짜 경계 행 갈라짐·두 행 합침,
+  충돌은 '확인 필요'로 손대지 않음, 기준 시각(`--before`) 뒤 기록·설명회 신청 행은 건드리지 않음, 차감 기록 날짜·완독일·확정 시각·created_at 이동, 미리보기는 아무것도 바꾸지 않음
 
 ## 화면 캡처 (v3.4)
 

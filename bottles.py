@@ -26,6 +26,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Mapping
 
+import clock
 import plan_service as ps
 
 PAUSE_MIN = 2
@@ -377,7 +378,7 @@ def late_check(now: Any, deadline: Any) -> dict:
     """기준 시각보다 늦었는가. 같으면 제시간(늦지 않음)."""
     moment = now if isinstance(now, datetime) else ps.parse_date(now)
     if not isinstance(moment, datetime):
-        moment = datetime.now()
+        moment = clock.now()
     limit = ps.parse_time(deadline, -1)
     if limit < 0:
         limit = ps.parse_time(DEFAULT_START)

@@ -8,9 +8,10 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date, timedelta
+from datetime import date
 from typing import Any, Iterable, Mapping
 
+import clock
 import plan_service as ps
 import timetable as tt
 
@@ -204,5 +205,5 @@ def month_summary(plan: Any, year: int, month: int, today: Any = None) -> dict:
 
 
 def month_options(anchor: Any = None, back: int = 6, forward: int = 6) -> list[date]:
-    base = ps.month_start(anchor) or ps.month_start(date.today())
+    base = ps.month_start(anchor) or ps.month_start(clock.today())
     return [ps.add_months(base, i) for i in range(-back, forward + 1)]

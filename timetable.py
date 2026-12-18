@@ -19,10 +19,11 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Any, Mapping
 
 import calendar_kr
+import clock
 import plan_service as ps
 
 # ── 교시 ─────────────────────────────────────────────────────────────
@@ -262,7 +263,7 @@ def pin(plan: Any, week: Any, weeks: Mapping | None = None) -> dict:
         raise ValueError("고정할 교과시간이 없습니다. 먼저 요일별 교과시간을 적어 주세요.")
     plan["timetable"]["fixed"] = {
         "from": ws.isoformat(), "until": calendar_kr.fixed_until_key(),
-        "weeks": schedule, "pinned_at": ps.date_key(date.today()),
+        "weeks": schedule, "pinned_at": ps.date_key(clock.today()),
     }
     return plan
 

@@ -27,11 +27,12 @@ import os
 import sqlite3
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 from typing import Any, Iterable, Mapping
 
 import bottles as bt
 import calendar_kr
+import clock
 import plan_service as ps
 import planner
 import roster_service as rs
@@ -56,7 +57,8 @@ SESSION_FIELDS = ("started_at", "start_deadline", "start_late", "start_late_min"
 
 
 def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    # 만들어진·고친 시각 — 서버(UTC) 시각이 아니라 한국 시각(naive ISO)으로 남긴다.
+    return clock.now().isoformat(timespec="seconds")
 
 
 def _json(value: Any) -> str:
@@ -1062,7 +1064,7 @@ class Store:
         ids = [str(s["id"]) for s in records]
         if not ids:
             return {}
-        today_date = ps.parse_date(today) or date.today()
+        today_date = ps.parse_date(today) or clock.today()
         today_iso = today_date.isoformat()
         week_first = ps.week_start(week)
         week_key = week_first.isoformat() if week_first else ""

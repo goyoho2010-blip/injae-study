@@ -1,4 +1,4 @@
-"""인재관 9to10 v3.6 — 횡성인재육성관 고등부 자습 관리 앱(독립 앱).
+"""인재관 9to10 v3.7 — 횡성인재육성관 고등부 자습 관리 앱(독립 앱).
 
 실행: streamlit run app.py
 학생: 기본 주소 → 이름 + 휴대폰 뒤 4자리 → 주간 자기주도 학습 플랜(엑셀형)·오늘 학습 시작/마감·교과 병
@@ -41,7 +41,7 @@ def _secret(name: str, default: str = "") -> str:
 # 핫리로드할 때 @st.cache_resource가 이전 버전 Store 인스턴스를 그대로 돌려주면
 # 새로 추가된 메서드 호출에서 AttributeError가 난다(v3.5 overview_bundle 사고).
 # 캐시 키에 버전과 storage.py 내용 지문을 함께 넣어 코드가 바뀌면 자동으로 캐시가 무효화된다.
-STORE_SCHEMA_VERSION = "v3.6"
+STORE_SCHEMA_VERSION = "v3.7"
 
 
 def _store_version() -> str:
@@ -123,7 +123,7 @@ def _sidebar(store, student: dict | None, is_admin: bool) -> None:
             gate.logout()
             st.rerun()
         st.divider()
-        st.caption("9 to 10 v3.6 · 정규 09:00~22:50")
+        st.caption("9 to 10 v3.7 · 정규 09:00~22:50")
         st.caption("자기주도 학습 플랜 → 교과 병 → 학습 마감.")
 
 

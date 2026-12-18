@@ -25,6 +25,8 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Mapping
 
+import clock
+
 # ── 과목 ─────────────────────────────────────────────────────────────
 SUBJECTS: tuple[tuple[str, str, str], ...] = (
     ("korean", "국어", "#4f83ff"),
@@ -121,7 +123,7 @@ def month_start(value: Any) -> date | None:
 
 def add_months(value: Any, delta: int) -> date:
     """월 더하기(1일 기준). 12월 +1 → 다음 해 1월."""
-    d = month_start(value) or date.today().replace(day=1)
+    d = month_start(value) or clock.today().replace(day=1)
     index = d.year * 12 + (d.month - 1) + int(delta)
     return date(index // 12, index % 12 + 1, 1)
 

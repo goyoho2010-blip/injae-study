@@ -9,13 +9,13 @@
 from __future__ import annotations
 
 import io
-from datetime import date
 from typing import Any
 
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+import clock
 from phone_utils import only_last4
 
 TEMPLATE_SHEET = "명부"
@@ -59,7 +59,7 @@ def roster_template_bytes() -> bytes:
 
     ws.merge_cells("A2:F2")
     ws["A2"] = (f"※ 이름과 '휴대폰 뒤 4자리'는 꼭 채워 주세요. 뒤 4자리는 학생이 앱에 들어올 때 "
-                f"본인확인에 쓰입니다(전체 번호는 저장하지 않습니다).  작성일 {date.today()}")
+                f"본인확인에 쓰입니다(전체 번호는 저장하지 않습니다).  작성일 {clock.today()}")
     ws["A2"].font = sub_font
     ws["A2"].alignment = left
 

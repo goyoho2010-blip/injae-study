@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Any, Iterable, Mapping
 
+import clock
 import plan_service as ps
 
 
@@ -16,7 +17,7 @@ def week_picker(state_key: str, current: date, key: str, back: int = 10, fwd: in
     """주 선택(셀렉트박스 하나) — 방학(~2027-02-28)까지 넉넉히."""
     import streamlit as st
 
-    base = ps.week_start(date.today()) or date.today()
+    base = ps.week_start(clock.today()) or clock.today()
     options = [base + timedelta(days=7 * i) for i in range(-back, fwd + 1)]
     if current not in options:
         options = sorted(options + [current])
@@ -35,7 +36,7 @@ def month_picker(state_key: str, current: date, key: str, back: int = 6, fwd: in
     """월 선택(셀렉트박스) — 달력은 월 단위로 본다."""
     import streamlit as st
 
-    base = ps.month_start(date.today())
+    base = ps.month_start(clock.today())
     options = [ps.add_months(base, i) for i in range(-back, fwd + 1)]
     current = ps.month_start(current) or base
     if current not in options:
