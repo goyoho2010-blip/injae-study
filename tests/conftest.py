@@ -16,6 +16,16 @@ TODAY = date(2026, 12, 11)      # 금요일(이번 주 월요일 2026-12-07)
 WEEK = "2026-12-07"
 
 
+@pytest.fixture(autouse=True)
+def _reset_login_failures():
+    """서버 프로세스 공용 본인확인 실패 기록이 테스트 사이에 남지 않게 비운다."""
+    import access_gate
+
+    access_gate.reset_all_login_failures()
+    yield
+    access_gate.reset_all_login_failures()
+
+
 @pytest.fixture()
 def store(tmp_path):
     from storage import Store
