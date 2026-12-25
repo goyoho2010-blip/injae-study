@@ -372,7 +372,8 @@ INJAE_DATA_DIR=.demo-data APP_PASSWORD=2580 python3 -m streamlit run app.py
 #   원장님: http://localhost:8501/?mode=admin   2580
 ```
 
-- 암호를 비워 두면 관리자 화면이 암호 없이 열리므로 **실서버에서는 반드시 `APP_PASSWORD`를 넣으세요.**
+- `APP_PASSWORD`가 비어 있거나 공백뿐이면 관리자 화면을 열지 않고 오류 안내 후 멈춥니다(닫는 쪽 fail-closed). **실서버에서는 반드시 `APP_PASSWORD`를 넣으세요.**
+- 관리자 암호는 `hmac.compare_digest`(상수 시간)로 비교하고, 학생 본인확인 실패는 서버 프로세스 공용 기록(`@st.cache_resource` + `threading.Lock`)으로 세어 같은 이름당 최근 15분 안에 5회 실패하면 15분 잠급니다(성공 시 초기화).
 - **시각 시험**: `INJAE_FAKE_NOW=2026-12-11T09:18:00` 처럼 환경변수를 두면 앱이 그 시각으로 동작합니다
   (지각·마감 판정 시연·시험용). 코드에서는 `clock.now()` 한 곳만 시계를 봅니다 — 이 값은 **한국 시각**으로 적습니다(시간대 변환 없이 그대로 씀).
 
