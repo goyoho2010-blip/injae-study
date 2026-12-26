@@ -245,7 +245,7 @@ def render_admin_password_gate(expected_password: Any) -> None:
     import streamlit as st
 
     st.markdown("<div class='login-hero'><h2>9 to 10 · 원장님 화면</h2>"
-                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v3.7</div></div>", unsafe_allow_html=True)
+                "<div class='lh-sub'>학생 기록을 조회합니다 · 9 to 10 v3.8</div></div>", unsafe_allow_html=True)
     if not normalize_password(expected_password):
         # 암호가 비어 있으면 관리자 화면을 열지 않고 닫는 쪽(fail-closed)으로 막는다.
         st.error(ADMIN_PASSWORD_MISSING_ERROR)

@@ -61,6 +61,27 @@ def _pct(value) -> str:
     return "—" if value is None else f"{value:.0f}%"
 
 
+def _interactive_frame(html_text: str, height: int) -> None:
+    """순수 HTML/CSS/JS 위젯을 iframe에 그린다 — 칸 클릭에 서버 왕복 없이 즉시 반응.
+
+    최신 Streamlit의 `st.iframe(..., height="content")`는 내용 높이에 맞춰 iframe이
+    늘어나므로, 칸을 눌러 상세 패널이 열려도 잘리지 않는다. 그 함수가 없는 판에서는
+    `components.v1.html`에 넉넉한 기본 높이 + 내부 스크롤로 그린다.
+    """
+    runner = getattr(st, "iframe", None)
+    if callable(runner):
+        try:
+            runner(html_text, width="stretch", height="content")
+            return
+        except TypeError:
+            pass
+    import streamlit.components.v1 as components
+    try:
+        components.html(html_text, height=height, scrolling=True)
+    except TypeError:
+        components.html(html_text, height=height)
+
+
 def _time_text(session, key: str, late_key: str = "", late_min_key: str = "") -> str:
     if not session or not session.get(key):
         return "—"
@@ -93,7 +114,7 @@ def _student_data(store, student: dict, week: date, today: date) -> dict:
 def render(store) -> None:
     st.markdown(rh.hero("원장님·강사 화면 · 조회 전용",
                         "학생이 입력한 자기주도 학습 플랜(엑셀형)·30분 플랜·교재 병·지각/보류를 봅니다(수정·승인 없음)",
-                        "<span style='color:#cbd5e1'>9 to 10 v3.7</span>"),
+                        "<span style='color:#cbd5e1'>9 to 10 v3.8</span>"),
                 unsafe_allow_html=True)
     _show_flash()
     # 탭을 다 그리지 않아도 명부는 한 번만 읽는다(예전에는 '이번 주 현황'과 '명부 관리'가 따로 읽었다).
@@ -251,9 +272,13 @@ def _detail(store, students, seed: dict | None = None) -> None:
     st.markdown("<div class='section-title'>자기주도 학습 플랜 (엑셀형)</div>", unsafe_allow_html=True)
     weekly_plan = plan["weekly"]
     st.caption("확정" if weekly_plan["status"] == "confirmed" else "아직 확정 전(학생이 작성 중)")
-    st.markdown(rh.weekly_grid_html(weekly_plan["cells"], week, today,
-                                    weekly_plan["status"] == "confirmed"),
-                unsafe_allow_html=True)
+    st.caption("표의 학습 칸을 누르면 그 칸과 연결된 교재 병의 변화상(남은 양·진행률·차감 이력)이 "
+               "바로 아래에 보입니다. 칸 안의 '남은 %'는 연결된 병의 잔량입니다.")
+    _interactive_frame(
+        rh.interactive_weekly_grid_html(
+            weekly_plan["cells"], week, today, weekly_plan["status"] == "confirmed",
+            bottles=data.get("bottles") or [], all_logs=data.get("all_logs") or []),
+        rh.weekly_grid_iframe_height(weekly_plan["cells"]))
     _plan_excel(store, student, week, plan)
 
     st.markdown("<div class='section-title'>정규 시간표</div>", unsafe_allow_html=True)

@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Iterable, Mapping
 
 import brand
+import plan_bottles as pb
 import planner
 import plan_service as ps
 import timetable as tt
@@ -420,6 +422,406 @@ def weekly_grid_html(cells: Any, week: Any = None, today: Any = None,
         f"<div class='wk-legend'>{legend}"
         f"<span class='lg2'><i class='i-fixed'></i>고정 칸(VOCA·점심·저녁·인재관)</span></div>"
         f"<div class='wk-bottom'>{logo_bottom}</div></div>")
+
+
+# ── v3.8: 칸을 누르면 교재 병 변화상이 보이는 주간표(원장님 화면) ────────
+INTERACTIVE_GRID_CSS = """
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:transparent}
+body{font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',system-ui,-apple-system,sans-serif;
+  color:#1f2937;font-size:12px;line-height:1.35}
+.wk{background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px 8px;
+  box-shadow:0 3px 14px rgba(15,23,42,.06)}
+.wk-top{display:flex;justify-content:space-between;align-items:flex-end;gap:10px;
+  border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;flex-wrap:wrap}
+.wk-title{display:flex;align-items:center;gap:10px}
+.wk-logo img{height:38px;display:block}
+.wk-h1{font-size:20px;font-weight:900;letter-spacing:1px;color:#0f172a}
+.wk-meta{display:flex;align-items:center;gap:8px;font-size:11px;color:#475569;flex-wrap:wrap}
+.wk-meta b{font-size:12px;color:#0f172a}
+.wk-badge{background:#eef2f8;color:#475569;font-weight:900;border-radius:999px;padding:2px 8px;font-size:10px}
+.wk-badge.on{background:#dcfce7;color:#166534}
+.wk-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table.wk-table{border-collapse:collapse;width:100%;min-width:780px;table-layout:fixed}
+.wk-table th,.wk-table td{border:1px solid #94a3b8;padding:2px 4px;text-align:center;
+  vertical-align:middle;font-size:11px;color:#1f2937!important;height:29px}
+.wk-table thead th{background:#f1f5f9;font-weight:900;font-size:11.5px;color:#0f172a!important}
+.wk-time{background:#f8fafc;font-size:9.5px;font-weight:800;color:#334155!important;white-space:nowrap}
+col.wk-c-time{width:80px}
+.wk-day.is-today{background:#fef3c7!important;color:#92400e!important}
+.wk-guide-head{background:#fff7ed!important;font-size:9.5px!important;color:#9a3412!important}
+.wk-guide{background:#fffdf7;font-size:9px;color:#78350f!important;text-align:left!important;padding:1px 4px!important}
+.wk-guide small{display:block;color:#92400e;font-size:8.5px;font-weight:700}
+.g-yellow{background:#fde047!important;color:#713f12!important;font-weight:900}
+.g-blue{background:#bfdbfe!important;color:#1e3a8a!important;font-weight:900}
+.g-red{background:#f87171!important;color:#7f1d1d!important;font-weight:900}
+.wkc-voca{background:#ecfdf5;color:#047857!important;font-weight:900;font-size:10px!important}
+.wkc-meal{background:#fffbeb;color:#92400e!important;font-weight:900;font-size:10px!important}
+.wkc-injae{background:#fde047!important;color:#713f12!important;font-weight:900;font-size:10px!important}
+.wkc-study{background:#f8fbff}
+.wkc-in{display:flex;flex-direction:column;line-height:1.2}
+.wkc-in b{font-size:10px}
+.wkc-in span{font-size:9px;color:#334155!important}
+.wkc-in em{font-size:8.5px;color:#64748b!important;font-style:normal}
+.wk-legend{display:flex;gap:10px;flex-wrap:wrap;font-size:10px;color:#475569!important;margin-top:6px;align-items:center}
+.lg2{display:inline-flex;align-items:center;gap:4px}
+.lg2 i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.i-fixed{background:#fde047}
+.wk-bottom{display:flex;justify-content:center;align-items:center;gap:8px;margin-top:8px;
+  border-top:1px dashed #cbd5e1;padding-top:6px}
+.wk-bottom img{height:26px}
+
+/* v3.8 — 칸 클릭 → 교재 병 변화상 */
+.wk-table td[data-key]{cursor:pointer;-webkit-tap-highlight-color:transparent;position:relative;
+  user-select:none;-webkit-user-select:none}
+.wk-table td[data-key]:focus{outline:2px solid #f59e0b;outline-offset:-2px}
+.wk-table td.wkc-study{border:1px solid #93c5fd;background:#f8fbff;
+  box-shadow:inset 0 0 0 1px rgba(147,197,253,.45)}
+.wk-table td.wkc-study:hover{background:#e8f2ff}
+.wk-table td.wkc-study.selected{outline:3px solid #f59e0b;outline-offset:-3px;background:#fff7df!important}
+.wkc-study.has-badge .wkc-in{padding-top:10px}
+.wk-cell-badge{position:absolute;right:2px;top:2px;display:inline-block;font-size:8px;font-weight:900;
+  background:#1d4ed8;color:#fff!important;border-radius:999px;padding:1px 5px;line-height:1.35;
+  white-space:nowrap;pointer-events:none;box-shadow:0 1px 2px rgba(15,23,42,.25)}
+.wk-cell-badge.done{background:#047857}
+.wk-hint{font-size:11px;color:#475569;margin:6px 2px 0;line-height:1.45}
+.wk-hint b{color:#1d4ed8}
+
+.wk-detail{margin-top:10px;background:#fff;border:1px solid #cbd5e1;border-radius:12px;
+  padding:12px 14px;box-shadow:0 3px 14px rgba(15,23,42,.08)}
+.wk-detail[hidden]{display:none}
+.wd-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;
+  border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;flex-wrap:wrap}
+.wd-when{font-size:11px;font-weight:800;color:#b45309}
+.wd-title{font-size:17px;font-weight:900;color:#0f172a;line-height:1.25}
+.wd-sub{font-size:11px;color:#475569;margin-top:2px}
+.wd-close{background:#eef2f8;border:1px solid #cbd5e1;color:#334155;border-radius:8px;font-size:11px;
+  font-weight:800;padding:4px 9px;cursor:pointer;white-space:nowrap}
+.wd-note{font-size:11px;color:#1e3a8a;background:#eef4ff;border:1px solid #cddcf7;
+  border-radius:8px;padding:6px 9px;margin-bottom:8px}
+.wd-empty{font-size:13px;color:#64748b;text-align:center;padding:10px 6px 4px;font-weight:700}
+.wd-empty-sub{font-size:11px;color:#94a3b8;text-align:center;padding-bottom:6px}
+.wd-bottles{display:flex;flex-direction:column;gap:10px}
+.pcard{display:flex;gap:12px;align-items:stretch;border:1px solid #dde5f1;border-radius:12px;
+  padding:10px;background:#fbfdff}
+.pcard-btl{flex:0 0 236px;display:flex;gap:10px;align-items:center;background:#0b1526;
+  border:1px solid #24344d;border-radius:13px;padding:9px 10px;--accent:#4f83ff}
+.btl{width:56px;margin:0;position:relative;flex:0 0 56px}
+.btl-cap{width:24px;height:6px;margin:0 auto;background:#dbe4f2;border-radius:3px 3px 1px 1px;opacity:.85}
+.btl-neck{width:20px;height:14px;margin:0 auto;border:2.5px solid #b9c7dd;border-bottom:none;
+  border-radius:6px 6px 0 0;background:rgba(11,21,38,.7)}
+.btl-body{position:relative;height:96px;border:2.5px solid #b9c7dd;border-radius:10px 10px 16px 16px;
+  background:linear-gradient(180deg,rgba(11,21,38,.9),rgba(15,26,44,.62));overflow:hidden;
+  box-shadow:inset 0 0 10px rgba(255,255,255,.07)}
+.btl-body:after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(180deg,transparent 0 23px,rgba(255,255,255,.09) 23px 24px)}
+.btl-water{position:absolute;left:0;right:0;bottom:0;transition:height .5s ease;
+  background:linear-gradient(180deg,var(--accent,#4f83ff) 0%,var(--accent,#4f83ff) 82%,rgba(255,255,255,.55) 100%)}
+.btl-water:before{content:"";position:absolute;top:-4px;left:-3px;right:-3px;height:8px;
+  border-radius:50%;background:var(--accent,#4f83ff);opacity:.95}
+.btl-shine{position:absolute;left:6px;top:7px;width:6px;height:56%;border-radius:6px;
+  background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,0));transform:rotate(6deg)}
+.pcard-info{flex:1 1 auto;min-width:0;text-align:left}
+.p-name{font-size:13px;font-weight:900;color:#f8fafc!important;line-height:1.25;word-break:keep-all;
+  overflow-wrap:anywhere}
+.p-sub{font-size:10px;color:#94a3b8!important;margin-top:1px}
+.p-pct{font-size:22px;font-weight:900;color:var(--accent,#fbbf24)!important;line-height:1.15;margin-top:2px}
+.p-caption{font-size:10px;color:#cbd5e1!important;margin-top:1px}
+.p-tail{font-size:10px;color:#94a3b8!important;margin-top:1px}
+.p-badge{display:inline-block;margin-top:4px;font-size:10px;font-weight:900;padding:2px 7px;border-radius:999px}
+.b-ok{background:#1e3a5f;color:#93c5fd}
+.b-watch{background:#78350f;color:#fde68a}
+.b-warn{background:#7f1d1d;color:#fecaca}
+.b-paused{background:#3730a3;color:#c7d2fe}
+.b-done{background:#064e3b;color:#a7f3d0}
+.pcard-hist{flex:1 1 auto;min-width:0}
+.wd-hist-head{font-size:11px;font-weight:900;color:#334155;margin-bottom:4px}
+.wd-hist{list-style:none;margin:0;padding:0;max-height:170px;overflow-y:auto;font-size:11px}
+.wd-hist li{display:flex;gap:6px;align-items:baseline;padding:2px 0;border-bottom:1px dashed #e8eef7;
+  color:#334155}
+.wd-hist .d{color:#64748b;font-size:10px;flex:0 0 auto;font-weight:700}
+.wd-hist .minus{color:#b91c1c;font-weight:900;flex:0 0 auto}
+.wd-hist .left{color:#1d4ed8;font-weight:800;flex:0 0 auto}
+.wd-hist .memo{color:#94a3b8;font-size:10px;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;min-width:0}
+.wd-hist-none{font-size:11px;color:#94a3b8;padding:6px 0}
+@media (max-width:640px){
+  .wk{padding:8px 8px 6px}
+  .wk-h1{font-size:15px;letter-spacing:0}
+  .wk-logo img{height:28px}
+  .wk-top{align-items:flex-start}
+  .wk-meta{font-size:10px}
+  .pcard{flex-direction:column;gap:8px;padding:8px}
+  .pcard-btl{flex:0 0 auto}
+  .wd-hist{max-height:150px}
+}
+"""
+
+INTERACTIVE_GRID_JS = """
+(function () {
+  var DATA = window.__PLAN_BOTTLES__ || {};
+  var detail = document.getElementById('plan-detail');
+  var selected = null;
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null && text !== '') node.textContent = String(text);
+    return node;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function pct(value) { return Math.round(Number(value) || 0) + '%'; }
+  function levelPct(value) {
+    var n = Number(value) || 0;
+    if (n < 0) n = 0;
+    if (n > 1) n = 1;
+    return (n * 100).toFixed(1) + '%';
+  }
+  function dateText(iso) {
+    var s = String(iso || '');
+    if (s.length >= 10) return s.slice(5, 7) + '.' + s.slice(8, 10);
+    return s;
+  }
+
+  function buildBottle(b) {
+    var card = el('div', 'pcard');
+    card.setAttribute('data-bottle-id', b.id || '');
+    var side = el('div', 'pcard-btl');
+    side.style.setProperty('--accent', b.color || '#4f83ff');
+
+    var btl = el('div', 'btl');
+    btl.setAttribute('role', 'img');
+    btl.setAttribute('aria-label', (b.textbook || '') + ' 병 남은 ' + pct(b.remaining_pct));
+    btl.appendChild(el('div', 'btl-cap'));
+    btl.appendChild(el('div', 'btl-neck'));
+    var body = el('div', 'btl-body');
+    var water = el('div', 'btl-water');
+    water.style.height = levelPct(b.level);
+    body.appendChild(water);
+    body.appendChild(el('div', 'btl-shine'));
+    btl.appendChild(body);
+    side.appendChild(btl);
+
+    var info = el('div', 'pcard-info');
+    info.appendChild(el('div', 'p-name', b.textbook || '(교재명 없음)'));
+    info.appendChild(el('div', 'p-sub', [b.subject_label, b.unit].filter(Boolean).join(' · ')));
+    info.appendChild(el('div', 'p-pct', pct(b.remaining_pct)));
+    info.appendChild(el('div', 'p-caption', '남은 ' + b.remaining + ' / ' + b.total + ' ' + (b.unit || '')));
+    var tail = b.complete ? '병을 다 비웠습니다'
+      : (b.deducted > 0 ? ('정산 ' + b.deducted + (b.unit || '')) : '아직 차감 없음');
+    info.appendChild(el('div', 'p-tail', tail));
+    var label = b.complete ? (b.complete_label || '완독 (남은 0%)') : (b.status_label || '진행 중');
+    info.appendChild(el('span', 'p-badge b-' + (b.complete ? 'done' : (b.status_kind || 'ok')), label));
+    side.appendChild(info);
+    card.appendChild(side);
+
+    var hist = el('div', 'pcard-hist');
+    var rows = b.history || [];
+    hist.appendChild(el('div', 'wd-hist-head',
+      '날짜별 차감 이력 — 최근 ' + rows.length + '건'
+      + (b.history_total > rows.length ? ' / 전체 ' + b.history_total + '건' : '')));
+    if (!rows.length) {
+      hist.appendChild(el('div', 'wd-hist-none', '아직 차감 기록이 없습니다.'));
+    } else {
+      var ul = el('ul', 'wd-hist');
+      rows.forEach(function (h) {
+        var li = el('li');
+        li.appendChild(el('span', 'd', dateText(h.date)));
+        li.appendChild(el('span', 'minus', '−' + (h.amount || 0)));
+        li.appendChild(el('span', 'left', '남은 ' + (h.remaining || 0)));
+        if (h.memo) li.appendChild(el('span', 'memo', h.memo));
+        ul.appendChild(li);
+      });
+      hist.appendChild(ul);
+    }
+    card.appendChild(hist);
+    return card;
+  }
+
+  function renderDetail(key) {
+    var info = DATA[key];
+    clear(detail);
+    if (!info) { detail.hidden = true; return; }
+    var head = el('div', 'wd-head');
+    var left = el('div');
+    left.appendChild(el('div', 'wd-when', (info.day_label || '') + '요일 · ' + (info.time_label || '')));
+    var title = '', sub = '';
+    if (info.kind === 'study') {
+      title = (info.subject_label || '학습') + (info.textbook ? (' · ' + info.textbook) : '');
+      sub = info.goal ? ('목표 ' + info.goal) : '';
+    } else if (info.kind === 'empty') {
+      title = '빈 칸';
+    } else {
+      title = info.note || '고정 시간';
+    }
+    left.appendChild(el('div', 'wd-title', title));
+    if (sub) left.appendChild(el('div', 'wd-sub', sub));
+    head.appendChild(left);
+    var close = el('button', 'wd-close', '닫기 ✕');
+    close.type = 'button';
+    close.addEventListener('click', function () { select(null); });
+    head.appendChild(close);
+    detail.appendChild(head);
+
+    if (info.kind === 'study') {
+      if (info.bottles && info.bottles.length) {
+        if (info.match === 'subject') {
+          detail.appendChild(el('div', 'wd-note',
+            '교재명이 딱 맞는 병이 없어 같은 과목(' + (info.subject_label || '')
+            + ')의 교재 병을 보여 드립니다.'));
+        }
+        var wrap = el('div', 'wd-bottles');
+        info.bottles.forEach(function (b) { wrap.appendChild(buildBottle(b)); });
+        detail.appendChild(wrap);
+      } else {
+        detail.appendChild(el('div', 'wd-empty', '연결된 교재 병이 아직 없습니다.'));
+        detail.appendChild(el('div', 'wd-empty-sub',
+          '교재명이 같은(또는 같은 과목의) 교재 병이 등록되면 여기에 변화상이 보입니다.'));
+      }
+    } else if (info.kind === 'empty') {
+      detail.appendChild(el('div', 'wd-empty', '학습 내용 없음 — 이 시간 칸에는 아직 계획이 없습니다.'));
+    } else {
+      detail.appendChild(el('div', 'wd-empty', '고정 시간 — 학습 교재 병이 연결되지 않는 고정 일정입니다.'));
+      detail.appendChild(el('div', 'wd-empty-sub', info.note || '고정 일정'));
+    }
+    detail.hidden = false;
+  }
+
+  function select(key) {
+    if (selected === key) key = null;
+    var prev = document.querySelectorAll('.wk-table td.selected');
+    for (var i = 0; i < prev.length; i++) prev[i].classList.remove('selected');
+    selected = key || null;
+    if (!selected) { clear(detail); detail.hidden = true; return; }
+    var tds = document.querySelectorAll('.wk-table td[data-key]');
+    for (var j = 0; j < tds.length; j++) {
+      if (tds[j].getAttribute('data-key') === selected) tds[j].classList.add('selected');
+    }
+    renderDetail(selected);
+  }
+  window.__planSelectCell = select;
+
+  var cells = document.querySelectorAll('.wk-table td[data-key]');
+  for (var i = 0; i < cells.length; i++) {
+    (function (td) {
+      var key = td.getAttribute('data-key');
+      td.addEventListener('click', function () { select(key); });
+      td.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(key); }
+      });
+    })(cells[i]);
+  }
+})();
+"""
+
+
+def _script_json(payload: Any) -> str:
+    """JSON 직렬화 — `<script>` 안에서 깨지지 않게 `</`를 `<\\/`로 막는다."""
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return (text.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))
+
+
+def _interactive_aria(info: Mapping, cell: Mapping | None) -> str:
+    """칸 접근성 이름 — 누르면 무엇이 보이는지 한 줄로."""
+    kind = info.get("kind") or pb.cell_kind(cell)
+    when = f"{info.get('day_label') or ''}요일 {info.get('time_label') or ''}".strip()
+    if kind == pb.KIND_STUDY:
+        bits = [b for b in (info.get("subject_label"), info.get("textbook"), info.get("goal")) if b]
+        return f"{when} 학습 칸 {' '.join(bits)} — 누르면 교재 병 변화상".strip()
+    if kind == pb.KIND_EMPTY:
+        return f"{when} 빈 칸 — 누르면 안내".strip()
+    return f"{when} 고정 시간 {info.get('note') or ''} — 누르면 안내".strip()
+
+
+def weekly_grid_iframe_height(cells: Any = None, show_guide: bool = True) -> int:
+    """iframe 기본 높이(px) — 내용 자동 높이를 못 쓰는 옛 Streamlit에서 쓰는 넉넉한 값."""
+    rows = len(wk.ROWS)
+    return rows * 34 + 210
+
+
+def interactive_weekly_grid_html(cells: Any, week: Any = None, today: Any = None,
+                                 confirmed: bool = False, show_guide: bool = True,
+                                 bottles: Any = None, all_logs: Any = None,
+                                 matches: Mapping[str, Mapping] | None = None) -> str:
+    r"""원장님 화면용 — 칸을 누르면 연결된 교재 병 변화상이 바로 보이는 주간표(완전한 HTML 문서).
+
+    `st.markdown`은 `<script>`를 지우므로 이 HTML은 iframe 안에서 그린다. 서버 왕복 없이
+    탭·클릭에 즉시 반응한다. 기본 모양은 `weekly_grid_html`과 같고, 칸마다 `data-key`·
+    잔량 배지(`남은 XX%`)·상세 패널(`#plan-detail`)이 더해진다. 학생 입력 글자는 모두
+    `html.escape`하고 데이터는 JSON(`</` → `<\/`)으로만 넣어 XSS를 막는다.
+    """
+    if matches is None:
+        matches = pb.match_cells(cells, bottles or [], all_logs or [])
+    grid = wk.matrix(cells)
+    guide = {row: (title, sub, color) for row, title, sub, color in wk.DAILY_GUIDE_ROWS}
+    today_key = ps.day_key(today) if today else ""
+
+    head = "".join(
+        f"<th class='wk-day{' is-today' if day == today_key else ''}'>{esc(label)}</th>"
+        for day, label in zip(grid["days"], grid["header"]))
+    if show_guide:
+        head += "<th class='wk-guide-head'>하루 권장 학습 시간</th>"
+
+    body = []
+    for row in grid["rows"]:
+        tds = []
+        for day, cell in zip(grid["days"], row["cells"]):
+            key = f"{day}|{row['key']}"
+            info = matches.get(key) or {}
+            kind = info.get("kind") or pb.cell_kind(cell)
+            cls, inner = _wk_cell_html(cell, ps.SUBJECT_COLORS)
+            badge = ""
+            if kind == pb.KIND_STUDY and info.get("badge"):
+                done = " done" if info.get("remaining_pct") == 0 else ""
+                badge = f"<span class='wk-cell-badge{done}'>{esc(info['badge'])}</span>"
+                cls = ("wkc wkc-study has-badge" if badge else cls)
+            elif not cell:
+                cls = "wkc wkc-empty"
+            tds.append(
+                f"<td class='{cls}' data-key='{esc(key)}' data-kind='{esc(kind)}' "
+                f"tabindex='0' role='button' aria-label='{esc(_interactive_aria(info, cell))}'>"
+                f"{badge}{inner}</td>")
+        if show_guide:
+            item = guide.get(row["key"])
+            if item:
+                title, sub, color = item
+                sub_html = f"<small>{esc(sub)}</small>" if sub else ""
+                tds.append(f"<td class='wk-guide g-{esc(color)}'>{esc(title)}{sub_html}</td>")
+            else:
+                tds.append("<td class='wk-guide'></td>")
+        body.append(f"<tr><th class='wk-time'>{esc(row['label'])}</th>{''.join(tds)}</tr>")
+
+    range_text = ps.week_label(week) if week else ""
+    tag = week_tag(week, today) if week else ""
+    state = ("<span class='wk-badge on'>확정</span>" if confirmed
+             else "<span class='wk-badge'>작성 중</span>")
+    legend = "".join(
+        f"<span class='lg2'><i style='background:{esc(color)}'></i>{esc(label)}</span>"
+        for sid, label, color in ps.SUBJECTS)
+    payload = _script_json(matches)
+    return (
+        "<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        f"<style>{INTERACTIVE_GRID_CSS}</style></head><body>"
+        f"<div class='wk'><div class='wk-top'><div class='wk-title'>"
+        f"<div class='wk-logo'>{brand.hwangseong()}</div>"
+        f"<div class='wk-h1'>자기주도 학습 플랜</div></div>"
+        f"<div class='wk-meta'>{state}<b>{esc(range_text)}</b>"
+        f"{('<span>' + esc(tag) + '</span>') if tag else ''}</div></div>"
+        f"<div class='wk-scroll'><table class='wk-table'><colgroup>"
+        f"<col class='wk-c-time'>{'<col class=wk-c-day>' * 7}"
+        f"{'<col class=wk-c-guide>' if show_guide else ''}</colgroup>"
+        f"<thead><tr><th class='wk-time-head'>시간</th>{head}</tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table></div>"
+        f"<div class='wk-legend'>{legend}"
+        f"<span class='lg2'><i class='i-fixed'></i>고정 칸(VOCA·점심·저녁·인재관)</span></div>"
+        f"<div class='wk-hint'>▸ <b>학습 칸</b>을 누르면 그 칸과 연결된 교재 <b>병 변화상</b>"
+        f"(남은 양·진행률·차감 이력)이 바로 아래에 보입니다. "
+        f"칸 안의 <b>남은 %</b>는 연결된 병의 잔량입니다.</div>"
+        f"<div class='wk-bottom'>{brand.daesung()}</div></div>"
+        f"<div id='plan-detail' class='wk-detail' hidden></div>"
+        f"<script>window.__PLAN_BOTTLES__={payload};{INTERACTIVE_GRID_JS}</script>"
+        "</body></html>")
 
 
 def weekly_summary_html(cells: Any) -> str:
